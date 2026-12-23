@@ -37,6 +37,7 @@
           opacity: opacityInput ? Number(opacityInput.value) : 100
         },
         showPinLabels: this.storyManager.showLabels,
+        showStoryOrder: this.storyManager.showOrder,
         drawingObjects: this.drawingEngine.exportObjects(),
         stories: this.storyManager.getStories()
       };
@@ -112,19 +113,25 @@
     }
 
     /**
-     * 合成高畫質 PNG 作品圖檔並回傳 { blob, dataUrl, filename }
+     * 合成 2 倍超高畫質 PNG 作品圖檔並回傳 { blob, dataUrl, filename }
      */
     async composePNGResult(layout = "poster") {
       const state = this.collectProjectState();
       const drawCanvas = this.drawingEngine.canvas;
       const stageW = drawCanvas.width || 900;
       const stageH = drawCanvas.height || 600;
+      const exportScale = 2;
 
-      // 1. 先繪製地圖底圖 + 繪圖畫布 + 景點圖釘到一張合成畫布
+      // 1. 先繪製 2 倍高畫質的地圖底圖 + 向量繪圖畫布 + 景點圖釘
       const mapStageCanvas = document.createElement("canvas");
-      mapStageCanvas.width = stageW;
-      mapStageCanvas.height = stageH;
+      mapStageCanvas.width = stageW * exportScale;
+      mapStageCanvas.height = stageH * exportScale;
       const mCtx = mapStageCanvas.getContext("2d");
+      mCtx.imageSmoothingEnabled = true;
+      mCtx.imageSmoothingQuality = "high";
+
+      mCtx.save();
+      mCtx.scale(exportScale, exportScale);
 
       // 白色背景
       mCtx.fillStyle = "#f1f5f9";
@@ -137,22 +144,27 @@
       if (this.mapManager.engine === "leaflet") {
         this._drawLeafletTilesToCanvas(mCtx);
       } else {
-        // Google Maps 由於瀏覽器跨網域限制，繪製網格參考背景並標註座標
         this._drawFallbackGrid(mCtx, stageW, stageH, state.map.center);
       }
       mCtx.restore();
 
-      // 疊加學生手繪向量畫布（不含選取框）
-      const cleanDrawCanvas = this.drawingEngine.renderToOffscreenCanvas();
-      mCtx.drawImage(cleanDrawCanvas, 0, 0);
+      // 疊加 2 倍向量手繪畫布（不含選取框）
+      const cleanDrawCanvas = this.drawingEngine.renderToOffscreenCanvas(exportScale);
+      mCtx.drawImage(cleanDrawCanvas, 0, 0, stageW, stageH);
 
       // 疊加景點圖釘與名稱標籤
-      this._drawStoryPinsOnCanvas(mCtx, state.stories, state.showPinLabels !== false);
+      this._drawStoryPinsOnCanvas(
+        mCtx,
+        state.stories,
+        state.showPinLabels !== false,
+        state.showStoryOrder !== false
+      );
+      mCtx.restore();
 
       // 2. 根據選擇的版面輸出
       let finalCanvas = mapStageCanvas;
       if (layout === "poster") {
-        finalCanvas = this._composePosterCanvas(mapStageCanvas, state);
+        finalCanvas = this._composePosterCanvas(mapStageCanvas, state, exportScale);
       }
 
       const safeTitle = (state.meta.title || "我的家鄉").replace(/[\\/:*?"<>|]/g, "_");
@@ -311,7 +323,7 @@
       );
     }
 
-    _drawStoryPinsOnCanvas(ctx, stories, showLabels = true) {
+    _drawStoryPinsOnCanvas(ctx, stories, showLabels = true, showOrder = true) {
       stories.forEach((story, idx) => {
         const pt = this.mapManager.latLngToContainerPoint(story.lat, story.lng);
         const cat = Config.STORY_CATEGORIES.find((c) => c.id === story.category) || Config.STORY_CATEGORIES[0];
@@ -326,16 +338,16 @@
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
 
-        // 編號或 Font Awesome 圖示
+        // Font Awesome 圖示
         ctx.fillStyle = "#ffffff";
         ctx.font = '900 13px "Font Awesome 6 Free"';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(cat.unicode, pt.x, pt.y - 14);
 
-        // 景點名稱標籤（依使用者選擇是否顯示）
+        // 景點名稱標籤（依使用者選擇是否顯示名稱與順序）
         if (showLabels) {
-          const label = `${idx + 1}. ${story.name}`;
+          const label = showOrder ? `${idx + 1}. ${story.name}` : story.name;
           ctx.font = '700 12px "Noto Sans TC", sans-serif';
           const textW = ctx.measureText(label).width;
           const boxW = textW + 14;
@@ -355,25 +367,32 @@
     }
 
     /**
-     * 合成「家鄉故事海報」版面
+     * 合成 2 倍超高畫質「家鄉故事海報」版面
      */
-    _composePosterCanvas(mapCanvas, state) {
+    _composePosterCanvas(mapCanvas, state, scale = 2) {
+      const logicalMapW = mapCanvas.width / scale;
+      const logicalMapH = mapCanvas.height / scale;
+
       const padding = 32;
       const headerH = 84;
       const stories = state.stories || [];
+      const showOrder = state.showStoryOrder !== false;
       const cols = 2;
       const rows = stories.length > 0 ? Math.ceil(stories.length / cols) : 0;
-      const storyCardH = 86;
+      const storyCardH = 92;
       const storiesSectionH = rows > 0 ? 48 + rows * (storyCardH + 12) : 0;
       const footerH = 44;
 
-      const posterW = Math.max(820, mapCanvas.width + padding * 2);
-      const posterH = headerH + mapCanvas.height + storiesSectionH + footerH + padding;
+      const posterW = Math.max(820, logicalMapW + padding * 2);
+      const posterH = headerH + logicalMapH + storiesSectionH + footerH + padding;
 
       const poster = document.createElement("canvas");
-      poster.width = posterW;
-      poster.height = posterH;
+      poster.width = Math.round(posterW * scale);
+      poster.height = Math.round(posterH * scale);
       const ctx = poster.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.scale(scale, scale);
 
       // 海報背景
       ctx.fillStyle = "#f8fafc";
@@ -392,22 +411,22 @@
       const authorText = state.meta.author ? `創作者：${state.meta.author} ｜ ` : "";
       ctx.fillText(`${authorText}畫家鄉｜DrawHometown`, padding, 66);
 
-      // 中央地圖畫作框
-      const mapX = (posterW - mapCanvas.width) / 2;
+      // 中央地圖畫作框（以高畫質繪製於邏輯尺寸區域）
+      const mapX = (posterW - logicalMapW) / 2;
       const mapY = headerH + 18;
       ctx.save();
       ctx.shadowColor = "rgba(15, 23, 42, 0.15)";
       ctx.shadowBlur = 14;
-      ctx.drawImage(mapCanvas, mapX, mapY);
+      ctx.drawImage(mapCanvas, mapX, mapY, logicalMapW, logicalMapH);
       ctx.restore();
 
       ctx.strokeStyle = "#cbd5e1";
       ctx.lineWidth = 2;
-      ctx.strokeRect(mapX, mapY, mapCanvas.width, mapCanvas.height);
+      ctx.strokeRect(mapX, mapY, logicalMapW, logicalMapH);
 
       // 下方家鄉故事圖例卡片
       if (stories.length > 0) {
-        const startY = mapY + mapCanvas.height + 28;
+        const startY = mapY + logicalMapH + 28;
         ctx.fillStyle = "#1e293b";
         ctx.font = '700 18px "Noto Sans TC", sans-serif';
         ctx.fillText(`家鄉景點故事集（共 ${stories.length} 處）`, padding, startY);
@@ -427,7 +446,7 @@
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          // 色條與標題
+          // 色條與圖示
           ctx.fillStyle = cat.color;
           this._roundRect(ctx, cx + 12, cy + 12, 24, 24, 6);
           ctx.fill();
@@ -442,13 +461,14 @@
           ctx.textBaseline = "alphabetic";
           ctx.fillStyle = "#0f172a";
           ctx.font = '700 14px "Noto Sans TC", sans-serif';
-          ctx.fillText(`${idx + 1}. ${story.name}`, cx + 44, cy + 29);
+          const titlePrefix = showOrder ? `${idx + 1}. ` : "";
+          ctx.fillText(`${titlePrefix}${story.name}`, cx + 44, cy + 29);
 
-          // 故事摘要（截斷過長文字）
+          // 故事摘要（支援 2 行自動換行）
           ctx.fillStyle = "#475569";
           ctx.font = '400 12px "Noto Sans TC", sans-serif';
-          const snippet = story.content.replace(/\s+/g, " ").slice(0, 42) + (story.content.length > 42 ? "..." : "");
-          ctx.fillText(snippet, cx + 14, cy + 56);
+          const rawText = (story.content || "").replace(/\s+/g, " ").trim();
+          this._drawWrappedText(ctx, rawText, cx + 14, cy + 54, cardW - 28, 18, 2);
         });
       }
 
@@ -459,6 +479,29 @@
       ctx.fillText("畫家鄉｜DrawHometown  •  Copyright © Liyuchiutiger Gongminshen", posterW / 2, posterH - 16);
 
       return poster;
+    }
+
+    _drawWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+      if (!text) return;
+      let line = "";
+      let lineCount = 0;
+      for (let i = 0; i < text.length; i++) {
+        const testLine = line + text[i];
+        if (ctx.measureText(testLine).width > maxWidth && line.length > 0) {
+          lineCount++;
+          if (lineCount >= maxLines) {
+            ctx.fillText(line.slice(0, -1) + "...", x, y + (lineCount - 1) * lineHeight);
+            return;
+          }
+          ctx.fillText(line, x, y + (lineCount - 1) * lineHeight);
+          line = text[i];
+        } else {
+          line = testLine;
+        }
+      }
+      if (line) {
+        ctx.fillText(line, x, y + lineCount * lineHeight);
+      }
     }
 
     _roundRect(ctx, x, y, w, h, r) {

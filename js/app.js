@@ -11,6 +11,7 @@
     constructor() {
       this.currentMode = "pan"; // pan | draw | pin
       this.pendingTextPos = null;
+      this.editingTextId = null;
       this.autosaveTimer = null;
 
       this.mapManager = new DrawHometown.MapManager();
@@ -22,10 +23,12 @@
 
     async init() {
       this._initUIOptions();
+      DrawHometown.I18n.applyToDOM();
 
       this.drawingEngine = new DrawHometown.DrawingEngine("draw-canvas", this.mapManager, {
         onChange: () => this._scheduleAutosave(),
         onTextRequest: (x, y) => this._openTextModal(x, y),
+        onEditTextRequest: (textObj) => this._openEditTextModal(textObj),
         onHistoryUpdate: ({ canUndo, canRedo }) => {
           document.getElementById("btn-undo").disabled = !canUndo;
           document.getElementById("btn-redo").disabled = !canRedo;
@@ -93,6 +96,7 @@
     _initUIOptions() {
       // 調色盤
       const paletteEl = document.getElementById("color-palette");
+      paletteEl.innerHTML = "";
       Config.COLORS.forEach((hex, idx) => {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -104,17 +108,35 @@
           btn.classList.add("active");
           this.drawingEngine.color = hex;
           document.getElementById("input-custom-color").value = hex;
+          // 若目前有選取物件，事後同步變更其顏色
+          if (this.drawingEngine.selectedIds.size > 0) {
+            this.drawingEngine.updateSelectedStyle({ color: hex }, true);
+            const selPicker = document.getElementById("sel-color-picker");
+            if (selPicker) selPicker.value = hex;
+          }
         });
         paletteEl.appendChild(btn);
       });
 
+      this._renderDynamicI18nOptions();
+    }
+
+    /**
+     * 依目前語言渲染印章與分類下拉選單
+     */
+    _renderDynamicI18nOptions() {
+      const I18n = DrawHometown.I18n;
+
       // 印章選項
       const stampGrid = document.getElementById("stamp-grid");
-      Config.STAMPS.forEach((stamp, idx) => {
+      const activeStampId = (this.drawingEngine && this.drawingEngine.activeStamp && this.drawingEngine.activeStamp.id) || Config.STAMPS[0].id;
+      stampGrid.innerHTML = "";
+      Config.STAMPS.forEach((stamp) => {
+        const label = I18n.t("stamp_" + stamp.id);
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "stamp-item" + (idx === 0 ? " active" : "");
-        btn.innerHTML = `<i class="${stamp.icon}"></i><span>${stamp.label}</span>`;
+        btn.className = "stamp-item" + (stamp.id === activeStampId ? " active" : "");
+        btn.innerHTML = `<i class="${stamp.icon}"></i><span>${label}</span>`;
         btn.addEventListener("click", () => {
           document.querySelectorAll(".stamp-item").forEach((s) => s.classList.remove("active"));
           btn.classList.add("active");
@@ -125,12 +147,15 @@
 
       // 故事分類下拉選單
       const catSelect = document.getElementById("story-category");
+      const prevVal = catSelect.value || Config.STORY_CATEGORIES[0].id;
+      catSelect.innerHTML = "";
       Config.STORY_CATEGORIES.forEach((cat) => {
         const opt = document.createElement("option");
         opt.value = cat.id;
-        opt.textContent = cat.label;
+        opt.textContent = I18n.t("cat_" + cat.id);
         catSelect.appendChild(opt);
       });
+      catSelect.value = prevVal;
     }
 
     _bindEvents() {
@@ -157,7 +182,33 @@
         });
       });
 
-      // 選取物件工具列（群組、解散、刪除）與 Delete 鍵快捷刪除
+      // 選取物件工具列（改色、改粗細、編輯文字、群組、解散、刪除）與 Delete 鍵快捷刪除
+      const selColorPicker = document.getElementById("sel-color-picker");
+      const selSizeSlider = document.getElementById("sel-size-slider");
+
+      selColorPicker.addEventListener("input", (e) => {
+        this.drawingEngine.updateSelectedStyle({ color: e.target.value }, false);
+      });
+      selColorPicker.addEventListener("change", () => {
+        this.drawingEngine.commitStyleChange();
+      });
+
+      selSizeSlider.addEventListener("input", (e) => {
+        const val = Number(e.target.value);
+        this.drawingEngine.updateSelectedStyle({ brushSize: val }, false);
+        document.getElementById("input-brush-size").value = String(val);
+        document.getElementById("brush-size-label").textContent = String(val);
+      });
+      selSizeSlider.addEventListener("change", () => {
+        this.drawingEngine.commitStyleChange();
+      });
+
+      document.getElementById("btn-edit-selected-text").addEventListener("click", () => {
+        const textObj = this.drawingEngine.getSingleSelectedTextObject();
+        if (textObj) {
+          this._openEditTextModal(textObj);
+        }
+      });
       document.getElementById("btn-group-selected").addEventListener("click", () => {
         if (this.drawingEngine.groupSelected()) {
           this.showToast("已將選取的物件設為群組！", "success");
@@ -183,16 +234,36 @@
         }
       });
 
-      // 自訂顏色與筆刷粗細
-      document.getElementById("input-custom-color").addEventListener("input", (e) => {
+      // 自訂顏色與筆刷粗細（若選取狀態下有選中物件，亦會事後同步修改）
+      const customColorInput = document.getElementById("input-custom-color");
+      customColorInput.addEventListener("input", (e) => {
         this.drawingEngine.color = e.target.value;
         document.querySelectorAll(".color-swatch").forEach((s) => s.classList.remove("active"));
+        if (this.drawingEngine.selectedIds.size > 0) {
+          this.drawingEngine.updateSelectedStyle({ color: e.target.value }, false);
+          document.getElementById("sel-color-picker").value = e.target.value;
+        }
+      });
+      customColorInput.addEventListener("change", () => {
+        if (this.drawingEngine.selectedIds.size > 0) {
+          this.drawingEngine.commitStyleChange();
+        }
       });
 
-      document.getElementById("input-brush-size").addEventListener("input", (e) => {
+      const brushSizeInput = document.getElementById("input-brush-size");
+      brushSizeInput.addEventListener("input", (e) => {
         const val = Number(e.target.value);
         this.drawingEngine.brushSize = val;
         document.getElementById("brush-size-label").textContent = String(val);
+        if (this.drawingEngine.selectedIds.size > 0) {
+          this.drawingEngine.updateSelectedStyle({ brushSize: val }, false);
+          document.getElementById("sel-size-slider").value = String(val);
+        }
+      });
+      brushSizeInput.addEventListener("change", () => {
+        if (this.drawingEngine.selectedIds.size > 0) {
+          this.drawingEngine.commitStyleChange();
+        }
       });
 
       document.getElementById("input-map-opacity").addEventListener("input", (e) => {
@@ -226,7 +297,9 @@
         try {
           this.showToast("正在搜尋地點...", "info");
           const res = await this.mapManager.searchPlace(searchInput.value);
-          const shortName = (res.displayName || searchInput.value).split(",")[0].trim();
+          const shortName = res.isCoords
+            ? res.displayName
+            : (res.displayName || searchInput.value).split(",")[0].trim();
           showSearchedPlace(res.lat, res.lng, shortName);
           this.showToast(`已定位至：${shortName}`, "success");
           this._scheduleAutosave();
@@ -284,6 +357,11 @@
         this._scheduleAutosave();
       });
 
+      document.getElementById("toggle-show-story-order").addEventListener("change", (e) => {
+        this.storyManager.setShowOrder(e.target.checked);
+        this._scheduleAutosave();
+      });
+
       // 作品標題與作者名稱變動自動暫儲
       document.getElementById("input-project-title").addEventListener("input", () => this._scheduleAutosave());
       document.getElementById("input-author-name").addEventListener("input", () => this._scheduleAutosave());
@@ -324,11 +402,15 @@
         }
       });
 
-      // 文字標籤表單
+      // 文字標籤表單（支援新增與再次編輯）
       document.getElementById("form-text-input").addEventListener("submit", (e) => {
         e.preventDefault();
         const text = document.getElementById("input-canvas-text").value;
-        if (this.pendingTextPos && text.trim()) {
+        if (this.editingTextId && text.trim()) {
+          this.drawingEngine.updateTextObject(this.editingTextId, text.trim());
+          this.editingTextId = null;
+          this.showToast("已更新文字內容", "success");
+        } else if (this.pendingTextPos && text.trim()) {
           this.drawingEngine.drawText(this.pendingTextPos.x, this.pendingTextPos.y, text.trim());
         }
         this._closeModal("modal-text-input");
@@ -421,6 +503,18 @@
       // 分享網站功能
       this._bindShareEvents();
 
+      // 中英雙語切換
+      const langBtn = document.getElementById("btn-toggle-lang");
+      if (langBtn) {
+        langBtn.addEventListener("click", () => {
+          const nextLang = DrawHometown.I18n.toggle();
+          this._renderDynamicI18nOptions();
+          this.storyManager.render();
+          this.setMode(this.currentMode);
+          this.showToast(nextLang === "en" ? "Switched to English" : "已切換為繁體中文", "info");
+        });
+      }
+
       // RWD 側欄開關
       const toolsSidebar = document.getElementById("tools-sidebar");
       const storiesSidebar = document.getElementById("stories-sidebar");
@@ -459,12 +553,13 @@
 
       const hintEl = document.getElementById("mode-hint-text");
       if (hintEl) {
+        const I18n = DrawHometown.I18n;
         if (mode === "pan") {
-          hintEl.textContent = "目前為「移動地圖」模式：可自由拖曳地圖、滾輪縮放，或直接拖曳圖釘調整位置。";
+          hintEl.textContent = I18n.t("hintPan");
         } else if (mode === "draw") {
-          hintEl.textContent = "目前為「畫家鄉」模式：左鍵直接繪圖，按住右鍵可拖曳地圖、滾輪可縮放大小！";
+          hintEl.textContent = I18n.t("hintDraw");
         } else if (mode === "pin") {
-          hintEl.textContent = "目前為「標註故事」模式：移動滑鼠預覽位置，點擊放置標註，或拖曳現有圖釘移動位置！";
+          hintEl.textContent = I18n.t("hintPin");
         }
       }
     }
@@ -770,11 +865,27 @@
     }
 
     _openTextModal(x, y) {
+      this.editingTextId = null;
       this.pendingTextPos = { x, y };
+      document.getElementById("modal-text-title").innerHTML = '<i class="fa-solid fa-font"></i> 新增文字標籤';
       const input = document.getElementById("input-canvas-text");
       input.value = "";
       this._openModal("modal-text-input");
       setTimeout(() => input.focus(), 80);
+    }
+
+    _openEditTextModal(textObj) {
+      if (!textObj) return;
+      this.editingTextId = textObj.id;
+      this.pendingTextPos = null;
+      document.getElementById("modal-text-title").innerHTML = '<i class="fa-solid fa-pen"></i> 編輯文字標籤';
+      const input = document.getElementById("input-canvas-text");
+      input.value = textObj.text || "";
+      this._openModal("modal-text-input");
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 80);
     }
 
     _openModal(id) {
@@ -813,6 +924,12 @@
       const toggleLabels = document.getElementById("toggle-show-pin-labels");
       if (toggleLabels) toggleLabels.checked = showLabels;
       this.storyManager.setShowLabels(showLabels);
+
+      const showOrder = state.showStoryOrder !== false;
+      const toggleOrder = document.getElementById("toggle-show-story-order");
+      if (toggleOrder) toggleOrder.checked = showOrder;
+      this.storyManager.setShowOrder(showOrder);
+
       this.storyManager.setStories(state.stories || []);
       if (saveAfter) {
         this.exportManager.saveToLocalStorage();
@@ -822,6 +939,9 @@
     _updateSelectionToolbar(sel) {
       const toolbar = document.getElementById("selection-toolbar");
       const countLabel = document.getElementById("selection-count-label");
+      const selColorPicker = document.getElementById("sel-color-picker");
+      const selSizeSlider = document.getElementById("sel-size-slider");
+      const editTextBtn = document.getElementById("btn-edit-selected-text");
       const groupBtn = document.getElementById("btn-group-selected");
       const ungroupBtn = document.getElementById("btn-ungroup-selected");
       if (!toolbar) return;
@@ -832,7 +952,16 @@
       }
 
       toolbar.classList.remove("hidden");
-      countLabel.textContent = `已選 ${sel.count} 個物件`;
+      countLabel.textContent = DrawHometown.I18n.t("selectedCount", { n: sel.count });
+      if (selColorPicker && sel.commonColor) {
+        selColorPicker.value = sel.commonColor;
+      }
+      if (selSizeSlider && sel.commonSize) {
+        selSizeSlider.value = String(sel.commonSize);
+      }
+      if (editTextBtn) {
+        editTextBtn.classList.toggle("hidden", !sel.singleText);
+      }
       groupBtn.disabled = !sel.canGroup;
       ungroupBtn.disabled = !sel.canUngroup;
     }

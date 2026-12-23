@@ -12,6 +12,8 @@
       this.mapManager = mapManager;
       this.stories = [];
       this.showLabels = true;
+      this.showOrder = true;
+      this.draggedIndex = null;
       this.onChangeCallback = options.onChange || null;
       this.onEditStoryCallback = options.onEditStory || null;
       this.onPositionChangeCallback = options.onPositionChange || null;
@@ -24,6 +26,27 @@
     setShowLabels(show) {
       this.showLabels = Boolean(show);
       this.render();
+    }
+
+    setShowOrder(show) {
+      this.showOrder = Boolean(show);
+      this.render();
+    }
+
+    reorderStories(fromIndex, toIndex) {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= this.stories.length ||
+        toIndex >= this.stories.length
+      ) {
+        return;
+      }
+      const [moved] = this.stories.splice(fromIndex, 1);
+      this.stories.splice(toIndex, 0, moved);
+      this.render();
+      this._emitChange();
     }
 
     setStories(stories) {
@@ -132,22 +155,27 @@
 
       if (!this.listEl) return;
 
+      const I18n = DrawHometown.I18n;
+
       if (count === 0) {
         this.listEl.innerHTML = `
           <div class="empty-state">
             <i class="fa-solid fa-map-signs"></i>
-            <p>尚未標註任何家鄉景點</p>
-            <small>點擊上方按鈕或切換至「標註故事」模式，在地圖上點選喜愛的景點寫下故事吧！</small>
+            <p>${I18n ? I18n.t("emptyStoriesTitle") : "尚未標註任何家鄉景點"}</p>
+            <small>${I18n ? I18n.t("emptyStoriesDesc") : "點擊上方按鈕或切換至「標註故事」模式，在地圖上點選喜愛的景點寫下故事吧！"}</small>
           </div>
         `;
         return;
       }
 
       this.listEl.innerHTML = "";
-      this.stories.forEach((story) => {
+      this.stories.forEach((story, idx) => {
         const cat = Config.STORY_CATEGORIES.find((c) => c.id === story.category) || Config.STORY_CATEGORIES[0];
+        const catLabel = I18n ? I18n.t("cat_" + cat.id) : cat.label;
         const card = document.createElement("div");
         card.className = "story-card";
+        card.draggable = true;
+        card.dataset.index = String(idx);
 
         let starsHtml = "";
         for (let i = 1; i <= 5; i++) {
@@ -156,27 +184,70 @@
             : '<i class="fa-regular fa-star"></i>';
         }
 
+        const orderHtml = this.showOrder
+          ? `<span class="story-order-badge">${idx + 1}</span>`
+          : "";
+
         card.innerHTML = `
           <div class="story-card-header">
-            <span class="story-cat-pill" style="background:${cat.color};">
-              <i class="${cat.icon}"></i>
-              <span>${this._escapeHtml(cat.label)}</span>
-            </span>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <i class="fa-solid fa-grip-vertical story-drag-handle" title="${I18n ? I18n.t("dragOrderTitle") : "拖曳調整順序"}"></i>
+              <span class="story-cat-pill" style="background:${cat.color};">
+                <i class="${cat.icon}"></i>
+                <span>${this._escapeHtml(catLabel)}</span>
+              </span>
+            </div>
             <div class="story-card-actions">
-              <button class="icon-btn btn-fly-story" title="飛往此景點" style="width:28px;height:28px;">
+              <button class="icon-btn btn-fly-story" title="${I18n ? I18n.t("btnFlyTitle") : "飛往此景點"}" style="width:28px;height:28px;">
                 <i class="fa-solid fa-location-crosshairs"></i>
               </button>
-              <button class="icon-btn btn-edit-story" title="編輯故事" style="width:28px;height:28px;">
+              <button class="icon-btn btn-edit-story" title="${I18n ? I18n.t("btnEditStoryTitle") : "編輯故事"}" style="width:28px;height:28px;">
                 <i class="fa-solid fa-pen-to-square"></i>
               </button>
             </div>
           </div>
-          <h4 class="story-card-title">${this._escapeHtml(story.name)}</h4>
+          <h4 class="story-card-title">${orderHtml}${this._escapeHtml(story.name)}</h4>
           <p class="story-card-desc">${this._escapeHtml(story.content)}</p>
-          <div class="story-card-stars" title="喜愛程度 ${story.mood} 顆星">
+          <div class="story-card-stars">
             ${starsHtml}
           </div>
         `;
+
+        // 拖曳排序事件
+        card.addEventListener("dragstart", (e) => {
+          this.draggedIndex = idx;
+          card.classList.add("dragging-card");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(idx));
+          }
+        });
+
+        card.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          if (this.draggedIndex !== null && this.draggedIndex !== idx) {
+            card.classList.add("drag-over-card");
+          }
+        });
+
+        card.addEventListener("dragleave", () => {
+          card.classList.remove("drag-over-card");
+        });
+
+        card.addEventListener("drop", (e) => {
+          e.preventDefault();
+          card.classList.remove("drag-over-card");
+          if (this.draggedIndex !== null && this.draggedIndex !== idx) {
+            this.reorderStories(this.draggedIndex, idx);
+          }
+        });
+
+        card.addEventListener("dragend", () => {
+          this.draggedIndex = null;
+          this.listEl.querySelectorAll(".story-card").forEach((el) => {
+            el.classList.remove("dragging-card", "drag-over-card");
+          });
+        });
 
         card.querySelector(".btn-fly-story").addEventListener("click", (e) => {
           e.stopPropagation();

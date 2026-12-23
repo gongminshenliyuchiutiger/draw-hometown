@@ -28,13 +28,16 @@
       this.isDrawing = false;
       this.draftObject = null;
 
-      // 選取/框選/移動/縮放互動狀態
-      this.selectAction = null; // "marquee" | "move" | "resize"
+      // 選取/框選/移動/縮放/旋轉/端點調整狀態
+      this.selectAction = null; // "marquee" | "move" | "resize" | "rotate" | "endpoint"
       this.marqueeBox = null;
       this.activeHandle = null;
+      this.activeEndpointIndex = null;
       this.dragStartScreen = null;
       this.dragOriginObjects = null;
       this.dragOriginBounds = null;
+      this.rotateCenter = null;
+      this.rotateStartAngle = 0;
       this.isErasing = false;
       this.erasedDuringDrag = false;
 
@@ -45,6 +48,7 @@
 
       this.onChangeCallback = options.onChange || null;
       this.onTextRequestCallback = options.onTextRequest || null;
+      this.onEditTextRequestCallback = options.onEditTextRequest || null;
       this.onHistoryUpdateCallback = options.onHistoryUpdate || null;
       this.onSelectionChangeCallback = options.onSelectionChange || null;
 
@@ -77,8 +81,18 @@
 
     _bindEvents() {
       this.canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+      this.canvas.addEventListener("dblclick", (e) => this._onDoubleClick(e));
       window.addEventListener("pointermove", (e) => this._onPointerMove(e));
       window.addEventListener("pointerup", (e) => this._onPointerUp(e));
+    }
+
+    _onDoubleClick(e) {
+      if (!this.canvas.classList.contains("mode-draw")) return;
+      const pos = this._getPos(e);
+      const hit = this._hitTestObject(pos.x, pos.y);
+      if (hit && hit.type === "text" && this.onEditTextRequestCallback) {
+        this.onEditTextRequestCallback(hit);
+      }
     }
 
     _getPos(e) {
@@ -232,10 +246,41 @@
        選取、框選群組、移動與 8 控制點調整大小
        ====================================================================== */
     _handleSelectDown(pos, e) {
+      // 0. 若單選箭頭或直線，優先檢查是否點到起點／終點拖曳控制點
+      const singleLineObj = this._getSingleSelectedLineOrArrow();
+      if (singleLineObj) {
+        const epIdx = this._hitTestEndpointHandle(pos.x, pos.y, singleLineObj);
+        if (epIdx !== null) {
+          this.selectAction = "endpoint";
+          this.activeEndpointIndex = epIdx;
+          this.dragStartScreen = pos;
+          this.dragOriginObjects = this._cloneSelectedObjects();
+          this.canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+
       const selBounds = this.getSelectionScreenBounds();
 
-      // 1. 檢查是否點到 8 個縮放控制點
+      // 1. 檢查是否點到旋轉控制點或 8 個縮放控制點
       if (selBounds) {
+        if (this._hitTestRotateHandle(pos.x, pos.y, selBounds)) {
+          this.selectAction = "rotate";
+          this.dragStartScreen = pos;
+          this.dragOriginBounds = { ...selBounds };
+          this.dragOriginObjects = this._cloneSelectedObjects();
+          this.rotateCenter = {
+            x: (selBounds.left + selBounds.right) / 2,
+            y: (selBounds.top + selBounds.bottom) / 2
+          };
+          this.rotateStartAngle = Math.atan2(
+            pos.y - this.rotateCenter.y,
+            pos.x - this.rotateCenter.x
+          );
+          this.canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+
         const handle = this._hitTestHandle(pos.x, pos.y, selBounds);
         if (handle) {
           this.selectAction = "resize";
@@ -282,6 +327,45 @@
       if (this.selectAction === "marquee" && this.marqueeBox) {
         this.marqueeBox.x2 = pos.x;
         this.marqueeBox.y2 = pos.y;
+        this.render();
+        return;
+      }
+
+      if (this.selectAction === "endpoint" && this.activeEndpointIndex !== null) {
+        const singleLineObj = this._getSingleSelectedLineOrArrow();
+        if (singleLineObj) {
+          singleLineObj.points[this.activeEndpointIndex] = this._toLatLng(pos.x, pos.y);
+          this.render();
+        }
+        return;
+      }
+
+      if (this.selectAction === "rotate" && this.dragOriginObjects && this.rotateCenter) {
+        const currAngle = Math.atan2(
+          pos.y - this.rotateCenter.y,
+          pos.x - this.rotateCenter.x
+        );
+        const delta = currAngle - this.rotateStartAngle;
+        const cos = Math.cos(delta);
+        const sin = Math.sin(delta);
+        const cx = this.rotateCenter.x;
+        const cy = this.rotateCenter.y;
+
+        this.dragOriginObjects.forEach((orig) => {
+          const target = this.objects.find((o) => o.id === orig.id);
+          if (!target) return;
+          target.points = orig.points.map((pt) => {
+            const sc = this._toScreen(pt);
+            const dx = sc.x - cx;
+            const dy = sc.y - cy;
+            const nx = cx + dx * cos - dy * sin;
+            const ny = cy + dx * sin + dy * cos;
+            return this._toLatLng(nx, ny);
+          });
+          if (["rect", "circle", "text", "stamp"].includes(orig.type)) {
+            target.rotation = (orig.rotation || 0) + delta;
+          }
+        });
         this.render();
         return;
       }
@@ -372,12 +456,14 @@
         return;
       }
 
-      if (action === "move" || action === "resize") {
+      if (action === "move" || action === "resize" || action === "rotate" || action === "endpoint") {
         const pos = this._getPos(e);
         const movedDist = Math.hypot(pos.x - this.dragStartScreen.x, pos.y - this.dragStartScreen.y);
         this.dragOriginObjects = null;
         this.dragOriginBounds = null;
         this.activeHandle = null;
+        this.activeEndpointIndex = null;
+        this.rotateCenter = null;
         if (movedDist > 2) {
           this._pushHistory();
           this._emitChange();
@@ -455,6 +541,30 @@
       return true;
     }
 
+    /**
+     * 事後調整選取物件的顏色與粗細（preview 為即時預覽，commit 為寫入歷史紀錄）
+     */
+    updateSelectedStyle({ color, brushSize }, commit = true) {
+      if (this.selectedIds.size === 0) return false;
+      this.objects.forEach((o) => {
+        if (!this.selectedIds.has(o.id)) return;
+        if (color !== undefined) o.color = color;
+        if (brushSize !== undefined) o.brushSize = Number(brushSize);
+      });
+      this.render();
+      if (commit) {
+        this._pushHistory();
+        this._emitChange();
+      }
+      return true;
+    }
+
+    commitStyleChange() {
+      if (this.selectedIds.size === 0) return;
+      this._pushHistory();
+      this._emitChange();
+    }
+
     _eraseAtPoint(x, y) {
       const hit = this._hitTestObject(x, y);
       if (!hit) return false;
@@ -490,6 +600,23 @@
       this._emitChange();
     }
 
+    updateTextObject(id, newText) {
+      const obj = this.objects.find((o) => o.id === id && o.type === "text");
+      if (!obj || !newText || !newText.trim()) return false;
+      obj.text = newText.trim();
+      this.render();
+      this._pushHistory();
+      this._emitChange();
+      return true;
+    }
+
+    getSingleSelectedTextObject() {
+      if (this.selectedIds.size !== 1) return null;
+      const id = Array.from(this.selectedIds)[0];
+      const obj = this.objects.find((o) => o.id === id);
+      return obj && obj.type === "text" ? obj : null;
+    }
+
     /**
      * 將所有地理向量物件即時投影繪製到目前畫布
      */
@@ -509,6 +636,10 @@
         if (bounds) {
           this._drawSelectionOverlay(bounds);
         }
+        const singleLineObj = this._getSingleSelectedLineOrArrow();
+        if (singleLineObj) {
+          this._drawEndpointHandles(singleLineObj);
+        }
         if (this.marqueeBox) {
           this._drawMarqueeBox(this.marqueeBox);
         }
@@ -516,13 +647,14 @@
     }
 
     /**
-     * 繪製乾淨版（不含選取框）供匯出圖檔使用
+     * 繪製乾淨版（不含選取框）供高畫質匯出圖檔使用
      */
-    renderToOffscreenCanvas() {
+    renderToOffscreenCanvas(scale = 1) {
       const off = document.createElement("canvas");
-      off.width = this.canvas.width;
-      off.height = this.canvas.height;
+      off.width = Math.round(this.canvas.width * scale);
+      off.height = Math.round(this.canvas.height * scale);
       const oCtx = off.getContext("2d");
+      oCtx.scale(scale, scale);
       const currentZoom = this._getZoom();
       for (const obj of this.objects) {
         this._drawObject(oCtx, obj, currentZoom);
@@ -566,37 +698,49 @@
         this._drawArrow(ctx, pts[0].x, pts[0].y, pts[1].x, pts[1].y, lineW);
       } else if (obj.type === "rect" && pts.length >= 2) {
         ctx.lineWidth = lineW;
-        ctx.strokeRect(pts[0].x, pts[0].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const cx = (pts[0].x + pts[1].x) / 2;
+        const cy = (pts[0].y + pts[1].y) / 2;
+        const w = pts[1].x - pts[0].x;
+        const h = pts[1].y - pts[0].y;
+        ctx.translate(cx, cy);
+        if (obj.rotation) ctx.rotate(obj.rotation);
+        ctx.strokeRect(-w / 2, -h / 2, w, h);
       } else if (obj.type === "circle" && pts.length >= 2) {
         ctx.lineWidth = lineW;
         const rx = Math.abs(pts[1].x - pts[0].x) / 2;
         const ry = Math.abs(pts[1].y - pts[0].y) / 2;
         const cx = Math.min(pts[0].x, pts[1].x) + rx;
         const cy = Math.min(pts[0].y, pts[1].y) + ry;
+        ctx.translate(cx, cy);
+        if (obj.rotation) ctx.rotate(obj.rotation);
         ctx.beginPath();
-        ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
         ctx.stroke();
       } else if (obj.type === "text") {
         const fontSize = Math.max(10, Math.max(16, obj.brushSize * 2.2) * (obj.scale || 1) * zoomScale);
+        ctx.translate(pts[0].x, pts[0].y);
+        if (obj.rotation) ctx.rotate(obj.rotation);
         ctx.font = `700 ${fontSize}px "Noto Sans TC", sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineWidth = Math.max(2, fontSize * 0.16);
         ctx.strokeStyle = "#ffffff";
-        ctx.strokeText(obj.text, pts[0].x, pts[0].y);
+        ctx.strokeText(obj.text, 0, 0);
         ctx.fillStyle = obj.color;
-        ctx.fillText(obj.text, pts[0].x, pts[0].y);
+        ctx.fillText(obj.text, 0, 0);
       } else if (obj.type === "stamp") {
         const stamp = Config.STAMPS.find((s) => s.id === obj.stampId) || Config.STAMPS[0];
         const size = Math.max(14, Math.max(26, obj.brushSize * 4) * (obj.scale || 1) * zoomScale);
+        ctx.translate(pts[0].x, pts[0].y);
+        if (obj.rotation) ctx.rotate(obj.rotation);
         ctx.font = `900 ${size}px "Font Awesome 6 Free"`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineWidth = Math.max(2, size * 0.12);
         ctx.strokeStyle = "#ffffff";
-        ctx.strokeText(stamp.unicode, pts[0].x, pts[0].y);
+        ctx.strokeText(stamp.unicode, 0, 0);
         ctx.fillStyle = obj.color;
-        ctx.fillText(stamp.unicode, pts[0].x, pts[0].y);
+        ctx.fillText(stamp.unicode, 0, 0);
       }
 
       ctx.restore();
@@ -734,7 +878,23 @@
       ctx.strokeRect(b.left, b.top, b.right - b.left, b.bottom - b.top);
       ctx.setLineDash([]);
 
-      // 8 個白色藍框控制點
+      // 頂部旋轉控制點連線與圓形控制點
+      const rx = (b.left + b.right) / 2;
+      const ry = b.top - 24;
+      ctx.beginPath();
+      ctx.moveTo(rx, b.top);
+      ctx.lineTo(rx, ry);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(rx, ry, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#10b981";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      // 8 個白色藍框縮放控制點
       const handles = this._getHandles(b);
       handles.forEach((h) => {
         ctx.fillStyle = "#ffffff";
@@ -744,6 +904,50 @@
         ctx.strokeRect(h.x - 4, h.y - 4, 8, 8);
       });
       ctx.restore();
+    }
+
+    _hitTestRotateHandle(x, y, b) {
+      const rx = (b.left + b.right) / 2;
+      const ry = b.top - 24;
+      return Math.hypot(x - rx, y - ry) <= 10;
+    }
+
+    _getSingleSelectedLineOrArrow() {
+      if (this.selectedIds.size !== 1) return null;
+      const id = Array.from(this.selectedIds)[0];
+      const obj = this.objects.find((o) => o.id === id);
+      if (obj && (obj.type === "arrow" || obj.type === "line") && obj.points.length >= 2) {
+        return obj;
+      }
+      return null;
+    }
+
+    _drawEndpointHandles(obj) {
+      const ctx = this.ctx;
+      const p0 = this._toScreen(obj.points[0]);
+      const p1 = this._toScreen(obj.points[1]);
+      ctx.save();
+      [
+        { pt: p0, color: "#10b981" },
+        { pt: p1, color: "#f97316" }
+      ].forEach(({ pt, color }) => {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    _hitTestEndpointHandle(x, y, obj) {
+      const p0 = this._toScreen(obj.points[0]);
+      const p1 = this._toScreen(obj.points[1]);
+      if (Math.hypot(x - p0.x, y - p0.y) <= 11) return 0;
+      if (Math.hypot(x - p1.x, y - p1.y) <= 11) return 1;
+      return null;
     }
 
     _drawMarqueeBox(box) {
@@ -791,10 +995,14 @@
       if (this.onSelectionChangeCallback) {
         const selected = this.objects.filter((o) => this.selectedIds.has(o.id));
         const hasGroup = selected.some((o) => Boolean(o.groupId));
+        const singleText = selected.length === 1 && selected[0].type === "text" ? selected[0] : null;
         this.onSelectionChangeCallback({
           count: selected.length,
           canGroup: selected.length >= 2,
-          canUngroup: hasGroup
+          canUngroup: hasGroup,
+          singleText,
+          commonColor: selected.length > 0 ? selected[0].color : null,
+          commonSize: selected.length > 0 ? selected[0].brushSize : null
         });
       }
     }

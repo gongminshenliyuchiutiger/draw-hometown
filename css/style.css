@@ -44,8 +44,11 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
   font-family: "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--text-primary);
   background-color: var(--bg-app);
@@ -84,6 +87,21 @@ body {
 .btn-sm {
   padding: 6px 10px;
   font-size: 0.8125rem;
+}
+
+.btn-icon-only {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 0.92rem;
+}
+
+.btn-lang {
+  height: 34px;
+  padding: 0 9px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  gap: 4px;
 }
 
 .btn-block {
@@ -259,7 +277,8 @@ body {
    主工作區（三欄佈局）
    ========================================================================== */
 .app-workspace {
-  height: calc(100vh - var(--header-h) - var(--footer-h));
+  flex: 1;
+  min-height: 0;
   display: flex;
   position: relative;
   overflow: hidden;
@@ -656,14 +675,18 @@ body {
 /* 選取物件浮動工具列 */
 .selection-toolbar {
   position: absolute;
-  top: 62px;
+  bottom: 54px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 320;
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   padding: 6px 12px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-color);
@@ -676,6 +699,33 @@ body {
   font-weight: 700;
   color: var(--primary);
   padding-right: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sel-color-picker {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.sel-size-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.sel-size-wrap input[type="range"] {
+  width: 64px;
+  accent-color: var(--primary);
 }
 
 /* 搜尋定位結果浮動操作列 */
@@ -1006,6 +1056,42 @@ body {
   background: var(--bg-surface-alt);
   cursor: pointer;
   transition: all 0.16s ease;
+}
+
+.story-card.dragging-card {
+  opacity: 0.45;
+  border: 1.5px dashed var(--primary);
+}
+
+.story-card.drag-over-card {
+  border-top: 3px solid var(--primary);
+  transform: translateY(2px);
+}
+
+.story-drag-handle {
+  color: var(--text-muted);
+  cursor: grab;
+  padding: 2px 4px;
+  margin-right: 2px;
+}
+
+.story-drag-handle:active {
+  cursor: grabbing;
+}
+
+.story-order-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  margin-right: 6px;
 }
 
 .story-card:hover {
@@ -1515,9 +1601,9 @@ body {
 
   .sidebar-left,
   .sidebar-right {
-    position: fixed;
-    top: var(--header-h);
-    bottom: var(--footer-h);
+    position: absolute;
+    top: 0;
+    bottom: 0;
     z-index: 600;
     box-shadow: var(--shadow-lg);
     transition: transform 0.25s ease;
@@ -1555,31 +1641,91 @@ body {
   }
 
   .app-header {
-    padding: 0 8px;
+    height: auto;
+    min-height: var(--header-h);
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .header-left {
+    order: 1;
     gap: 6px;
   }
 
-  .brand-title {
-    font-size: 0.92rem;
+  .header-right {
+    order: 2;
+    margin-left: auto;
+    gap: 4px;
   }
 
   .header-center {
-    min-width: 110px;
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 0.95rem;
+  }
+
+  .btn-icon-only,
+  .icon-btn {
+    width: 31px;
+    height: 31px;
+    font-size: 0.85rem;
+  }
+
+  .action-group {
+    gap: 4px;
   }
 
   .stage-floating-bar {
+    top: 8px;
+    left: 8px;
+    right: 8px;
     flex-direction: column;
     align-items: flex-start;
+    gap: 6px;
   }
 
   .project-meta {
     width: 100%;
+    padding: 5px 10px;
   }
 
   .project-meta input {
     flex: 1;
     width: auto;
-    min-width: 60px;
+    min-width: 50px;
+    font-size: 0.82rem;
+  }
+
+  .status-pill {
+    padding: 3px 8px;
+    font-size: 0.7rem;
+  }
+
+  .map-quick-controls {
+    right: 10px;
+    bottom: 16px;
+  }
+
+  .selection-toolbar {
+    bottom: 14px;
+    padding: 5px 10px;
+    gap: 5px;
+  }
+
+  .selection-toolbar .btn {
+    padding: 5px 8px;
+    font-size: 0.75rem;
   }
 
   .mode-hint-banner {
@@ -1591,9 +1737,22 @@ body {
   }
 
   .mascot-widget {
-    width: 72px;
-    height: 72px;
+    width: 68px;
+    height: 68px;
     left: 10px;
-    bottom: 60px;
+    bottom: 62px;
+  }
+}
+
+@media (max-width: 480px) {
+  .brand-title {
+    display: none;
+  }
+
+  .btn-icon-only,
+  .icon-btn {
+    width: 29px;
+    height: 29px;
+    font-size: 0.8rem;
   }
 }

@@ -334,11 +334,37 @@
     }
 
     /**
-     * 搜尋地點或地址並定位
+     * 解析經緯度字串（支援 "25.033, 121.564" 或 "25.033 121.564"）
+     */
+    _parseLatLng(query) {
+      const match = query.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+      if (!match) return null;
+      const lat = parseFloat(match[1]);
+      const lng = parseFloat(match[2]);
+      if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        return null;
+      }
+      return { lat, lng };
+    }
+
+    /**
+     * 搜尋地點、地址或直接輸入經緯度定位
      */
     async searchPlace(query) {
       const q = (query || "").trim();
-      if (!q) throw new Error("請輸入要搜尋的家鄉地點名稱");
+      if (!q) throw new Error("請輸入要搜尋的家鄉地點名稱或經緯度");
+
+      // 若輸入為經緯度座標，直接精準定位
+      const coords = this._parseLatLng(q);
+      if (coords) {
+        this.setView(coords.lat, coords.lng, 16);
+        return {
+          lat: coords.lat,
+          lng: coords.lng,
+          isCoords: true,
+          displayName: `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`
+        };
+      }
 
       // 若已載入 Google Maps，優先使用 Google Geocoder
       if (this.engine === "google" && global.google && global.google.maps) {
