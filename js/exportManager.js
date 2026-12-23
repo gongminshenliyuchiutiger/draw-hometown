@@ -1,0 +1,378 @@
+/**
+ * 畫家鄉｜DrawHometown 暫儲、JSON 匯出入與高畫質 PNG 圖檔匯出模組
+ */
+(function (global) {
+  "use strict";
+
+  const DrawHometown = (global.DrawHometown = global.DrawHometown || {});
+  const Config = DrawHometown.Config;
+
+  class ExportManager {
+    constructor(mapManager, drawingEngine, storyManager) {
+      this.mapManager = mapManager;
+      this.drawingEngine = drawingEngine;
+      this.storyManager = storyManager;
+    }
+
+    /**
+     * 收集目前完整專案狀態
+     */
+    collectProjectState() {
+      const titleInput = document.getElementById("input-project-title");
+      const authorInput = document.getElementById("input-author-name");
+      const opacityInput = document.getElementById("input-map-opacity");
+      const view = this.mapManager.getView();
+
+      return {
+        app: "DrawHometown",
+        version: Config.APP_VERSION,
+        updatedAt: new Date().toISOString(),
+        meta: {
+          title: titleInput ? titleInput.value : "我的家鄉故事地圖",
+          author: authorInput ? authorInput.value : ""
+        },
+        map: {
+          center: view.center,
+          zoom: view.zoom,
+          opacity: opacityInput ? Number(opacityInput.value) : 100
+        },
+        drawingDataUrl: this.drawingEngine.exportDataURL(),
+        stories: this.storyManager.getStories()
+      };
+    }
+
+    /**
+     * 預設暫儲至 localStorage
+     */
+    saveToLocalStorage() {
+      try {
+        const state = this.collectProjectState();
+        localStorage.setItem(Config.STORAGE_KEY, JSON.stringify(state));
+        return true;
+      } catch (err) {
+        console.warn("自動暫儲失敗（可能超過瀏覽器容量）：", err);
+        return false;
+      }
+    }
+
+    /**
+     * 從 localStorage 讀取暫儲資料
+     */
+    loadFromLocalStorage() {
+      try {
+        const raw = localStorage.getItem(Config.STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.app === "DrawHometown") {
+          return parsed;
+        }
+        return null;
+      } catch (err) {
+        console.warn("讀取暫儲資料失敗：", err);
+        return null;
+      }
+    }
+
+    clearLocalStorage() {
+      localStorage.removeItem(Config.STORAGE_KEY);
+    }
+
+    /**
+     * 匯出 JSON 專案檔
+     */
+    exportJSON() {
+      const state = this.collectProjectState();
+      const safeTitle = (state.meta.title || "我的家鄉").replace(/[\\/:*?"<>|]/g, "_");
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json;charset=utf-8" });
+      this._triggerDownload(URL.createObjectURL(blob), `${safeTitle}_DrawHometown.json`);
+    }
+
+    /**
+     * 解析並驗證匯入的 JSON 檔案
+     */
+    parseImportedJSON(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(String(reader.result));
+            if (!data || data.app !== "DrawHometown") {
+              reject(new Error("這不是有效的「畫家鄉｜DrawHometown」JSON 專案檔"));
+              return;
+            }
+            resolve(data);
+          } catch (err) {
+            reject(new Error("JSON 檔案格式錯誤，無法讀取"));
+          }
+        };
+        reader.onerror = () => reject(new Error("讀取檔案失敗"));
+        reader.readAsText(file, "utf-8");
+      });
+    }
+
+    /**
+     * 匯出高畫質 PNG 圖檔（支援「家鄉故事海報」與「純地圖畫布」）
+     */
+    async exportPNG(layout = "poster") {
+      const state = this.collectProjectState();
+      const drawCanvas = this.drawingEngine.canvas;
+      const stageW = drawCanvas.width || 900;
+      const stageH = drawCanvas.height || 600;
+
+      // 1. 先繪製地圖底圖 + 繪圖畫布 + 景點圖釘到一張合成畫布
+      const mapStageCanvas = document.createElement("canvas");
+      mapStageCanvas.width = stageW;
+      mapStageCanvas.height = stageH;
+      const mCtx = mapStageCanvas.getContext("2d");
+
+      // 白色背景
+      mCtx.fillStyle = "#f1f5f9";
+      mCtx.fillRect(0, 0, stageW, stageH);
+
+      // 繪製 Leaflet 地圖圖磚（若目前為標準定位圖）
+      const mapOpacity = (state.map.opacity || 100) / 100;
+      mCtx.save();
+      mCtx.globalAlpha = mapOpacity;
+      if (this.mapManager.engine === "leaflet") {
+        this._drawLeafletTilesToCanvas(mCtx);
+      } else {
+        // Google Maps 由於瀏覽器跨網域限制，繪製網格參考背景並標註座標
+        this._drawFallbackGrid(mCtx, stageW, stageH, state.map.center);
+      }
+      mCtx.restore();
+
+      // 疊加學生手繪畫布
+      mCtx.drawImage(drawCanvas, 0, 0);
+
+      // 疊加景點圖釘與名稱標籤
+      this._drawStoryPinsOnCanvas(mCtx, state.stories);
+
+      // 2. 根據選擇的版面輸出
+      let finalCanvas = mapStageCanvas;
+      if (layout === "poster") {
+        finalCanvas = this._composePosterCanvas(mapStageCanvas, state);
+      }
+
+      const safeTitle = (state.meta.title || "我的家鄉").replace(/[\\/:*?"<>|]/g, "_");
+      const dataUrl = finalCanvas.toDataURL("image/png");
+      this._triggerDownload(dataUrl, `${safeTitle}_DrawHometown.png`);
+    }
+
+    /**
+     * 將目前可視區域的 Leaflet 圖磚精準繪製到 Canvas
+     */
+    _drawLeafletTilesToCanvas(ctx) {
+      const mapEl = document.getElementById("leaflet-map");
+      if (!mapEl) return;
+      const mapRect = mapEl.getBoundingClientRect();
+      const tiles = mapEl.querySelectorAll("img.leaflet-tile");
+
+      tiles.forEach((tile) => {
+        if (!tile.complete || tile.naturalWidth === 0) return;
+        const rect = tile.getBoundingClientRect();
+        const x = rect.left - mapRect.left;
+        const y = rect.top - mapRect.top;
+        try {
+          ctx.drawImage(tile, x, y, rect.width, rect.height);
+        } catch (err) {
+          // 忽略偶發跨網域圖磚錯誤
+        }
+      });
+    }
+
+    _drawFallbackGrid(ctx, w, h, center) {
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < w; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      for (let y = 0; y < h; y += 40) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#475569";
+      ctx.font = '600 13px "Noto Sans TC", sans-serif';
+      ctx.fillText(
+        `中心座標：${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}（建議切換至標準定位圖以匯出完整街道底圖）`,
+        16,
+        h - 16
+      );
+    }
+
+    _drawStoryPinsOnCanvas(ctx, stories) {
+      stories.forEach((story, idx) => {
+        const pt = this.mapManager.latLngToContainerPoint(story.lat, story.lng);
+        const cat = Config.STORY_CATEGORIES.find((c) => c.id === story.category) || Config.STORY_CATEGORIES[0];
+
+        // 圓形標記徽章
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y - 14, 15, 0, Math.PI * 2);
+        ctx.fillStyle = cat.color;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+
+        // 編號或 Font Awesome 圖示
+        ctx.fillStyle = "#ffffff";
+        ctx.font = '900 13px "Font Awesome 6 Free"';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(cat.unicode, pt.x, pt.y - 14);
+
+        // 景點名稱標籤
+        const label = `${idx + 1}. ${story.name}`;
+        ctx.font = '700 12px "Noto Sans TC", sans-serif';
+        const textW = ctx.measureText(label).width;
+        const boxW = textW + 14;
+        const boxH = 22;
+        const boxX = pt.x - boxW / 2;
+        const boxY = pt.y + 4;
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        this._roundRect(ctx, boxX, boxY, boxW, boxH, 6);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(label, pt.x, boxY + boxH / 2 + 1);
+        ctx.restore();
+      });
+    }
+
+    /**
+     * 合成「家鄉故事海報」版面
+     */
+    _composePosterCanvas(mapCanvas, state) {
+      const padding = 32;
+      const headerH = 84;
+      const stories = state.stories || [];
+      const cols = 2;
+      const rows = stories.length > 0 ? Math.ceil(stories.length / cols) : 0;
+      const storyCardH = 86;
+      const storiesSectionH = rows > 0 ? 48 + rows * (storyCardH + 12) : 0;
+      const footerH = 44;
+
+      const posterW = Math.max(820, mapCanvas.width + padding * 2);
+      const posterH = headerH + mapCanvas.height + storiesSectionH + footerH + padding;
+
+      const poster = document.createElement("canvas");
+      poster.width = posterW;
+      poster.height = posterH;
+      const ctx = poster.getContext("2d");
+
+      // 海報背景
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, 0, posterW, posterH);
+
+      // 頂部標題橫幅
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(0, 0, posterW, headerH);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = '900 26px "Noto Sans TC", sans-serif';
+      ctx.fillText(state.meta.title || "我的家鄉故事地圖", padding, 42);
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = '500 14px "Noto Sans TC", sans-serif';
+      const authorText = state.meta.author ? `創作者：${state.meta.author} ｜ ` : "";
+      ctx.fillText(`${authorText}畫家鄉｜DrawHometown`, padding, 66);
+
+      // 中央地圖畫作框
+      const mapX = (posterW - mapCanvas.width) / 2;
+      const mapY = headerH + 18;
+      ctx.save();
+      ctx.shadowColor = "rgba(15, 23, 42, 0.15)";
+      ctx.shadowBlur = 14;
+      ctx.drawImage(mapCanvas, mapX, mapY);
+      ctx.restore();
+
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(mapX, mapY, mapCanvas.width, mapCanvas.height);
+
+      // 下方家鄉故事圖例卡片
+      if (stories.length > 0) {
+        const startY = mapY + mapCanvas.height + 28;
+        ctx.fillStyle = "#1e293b";
+        ctx.font = '700 18px "Noto Sans TC", sans-serif';
+        ctx.fillText(`家鄉景點故事集（共 ${stories.length} 處）`, padding, startY);
+
+        const cardW = (posterW - padding * 2 - 16) / cols;
+        stories.forEach((story, idx) => {
+          const col = idx % cols;
+          const row = Math.floor(idx / cols);
+          const cx = padding + col * (cardW + 16);
+          const cy = startY + 16 + row * (storyCardH + 12);
+          const cat = Config.STORY_CATEGORIES.find((c) => c.id === story.category) || Config.STORY_CATEGORIES[0];
+
+          ctx.fillStyle = "#ffffff";
+          this._roundRect(ctx, cx, cy, cardW, storyCardH, 10);
+          ctx.fill();
+          ctx.strokeStyle = "#e2e8f0";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          // 色條與標題
+          ctx.fillStyle = cat.color;
+          this._roundRect(ctx, cx + 12, cy + 12, 24, 24, 6);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.font = '900 12px "Font Awesome 6 Free"';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(cat.unicode, cx + 24, cy + 24);
+
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillStyle = "#0f172a";
+          ctx.font = '700 14px "Noto Sans TC", sans-serif';
+          ctx.fillText(`${idx + 1}. ${story.name}`, cx + 44, cy + 29);
+
+          // 故事摘要（截斷過長文字）
+          ctx.fillStyle = "#475569";
+          ctx.font = '400 12px "Noto Sans TC", sans-serif';
+          const snippet = story.content.replace(/\s+/g, " ").slice(0, 42) + (story.content.length > 42 ? "..." : "");
+          ctx.fillText(snippet, cx + 14, cy + 56);
+        });
+      }
+
+      // 海報頁尾
+      ctx.fillStyle = "#64748b";
+      ctx.font = '500 12px "Noto Sans TC", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText("畫家鄉｜DrawHometown  •  Copyright © Liyuchiutiger Gongminshen", posterW / 2, posterH - 16);
+
+      return poster;
+    }
+
+    _roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    _triggerDownload(url, filename) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+  }
+
+  DrawHometown.ExportManager = ExportManager;
+})(window);

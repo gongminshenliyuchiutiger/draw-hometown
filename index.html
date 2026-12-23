@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>畫家鄉｜DrawHometown</title>
+  <meta name="description" content="畫家鄉｜DrawHometown — 讓學生透過 Google Map 定位家鄉、手繪創作、標註喜愛景點與家鄉故事的互動教學平台。" />
+
+  <!-- 字型：Noto Sans TC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome 6 Free (全面取代一般 icon) -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer" />
+
+  <!-- Leaflet CSS (作為免 API Key 預設定位地圖與高相容底圖引擎) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+
+  <!-- 主樣式表 -->
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- 頂部導覽列 -->
+  <header class="app-header">
+    <div class="header-left">
+      <button id="btn-toggle-tools" class="icon-btn mobile-only" title="開啟繪圖工具" aria-label="開啟繪圖工具">
+        <i class="fa-solid fa-palette"></i>
+      </button>
+      <div class="brand">
+        <span class="brand-icon"><i class="fa-solid fa-map-location-dot"></i></span>
+        <h1 class="brand-title">畫家鄉｜DrawHometown</h1>
+      </div>
+    </div>
+
+    <!-- 作品資訊與搜尋定位 -->
+    <div class="header-center">
+      <div class="search-box">
+        <i class="fa-solid fa-magnifying-glass search-icon"></i>
+        <input type="text" id="input-search-place" placeholder="搜尋家鄉地點、學校或地址..." aria-label="搜尋家鄉地點" />
+        <button id="btn-search-place" class="btn btn-sm btn-primary" title="定位搜尋地點">
+          <i class="fa-solid fa-location-arrow"></i>
+          <span class="hide-sm">定位</span>
+        </button>
+        <button id="btn-locate-me" class="btn btn-sm btn-outline" title="定位我目前的位置">
+          <i class="fa-solid fa-crosshairs"></i>
+          <span class="hide-md">我的位置</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 右側功能按鈕列 -->
+    <div class="header-right">
+      <div class="action-group">
+        <button id="btn-map-settings" class="btn btn-sm btn-outline" title="Google Map 與底圖設定">
+          <i class="fa-brands fa-google"></i>
+          <span class="hide-md">地圖設定</span>
+        </button>
+        <button id="btn-import-json" class="btn btn-sm btn-outline" title="匯入 JSON 專案繼續編輯">
+          <i class="fa-solid fa-file-import"></i>
+          <span class="hide-lg">匯入 JSON</span>
+        </button>
+        <input type="file" id="file-import-json" accept=".json,application/json" hidden />
+
+        <button id="btn-export-json" class="btn btn-sm btn-outline" title="匯出 JSON 專案檔">
+          <i class="fa-solid fa-file-export"></i>
+          <span class="hide-lg">匯出 JSON</span>
+        </button>
+        <button id="btn-export-image" class="btn btn-sm btn-success" title="匯出高畫質家鄉圖檔">
+          <i class="fa-solid fa-image"></i>
+          <span class="hide-sm">匯出圖檔</span>
+        </button>
+        <button id="btn-clear-all" class="btn btn-sm btn-danger" title="一鍵清除所有繪圖與標註">
+          <i class="fa-solid fa-trash-can"></i>
+          <span class="hide-md">一鍵清除</span>
+        </button>
+      </div>
+      <button id="btn-toggle-stories" class="icon-btn mobile-only" title="開啟家鄉故事面板" aria-label="開啟家鄉故事面板">
+        <i class="fa-solid fa-book-open"></i>
+        <span id="story-badge-mobile" class="badge">0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 主工作區 -->
+  <main class="app-workspace">
+    <!-- 左側繪圖工具欄 -->
+    <aside id="tools-sidebar" class="sidebar sidebar-left" aria-label="繪圖與標註工具">
+      <div class="sidebar-header">
+        <h2><i class="fa-solid fa-paintbrush"></i> 創作工具箱</h2>
+        <button id="btn-close-tools" class="icon-btn mobile-only" aria-label="關閉工具箱">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <!-- 操作模式切換：地圖瀏覽 vs 繪圖創作 vs 景點標註 -->
+        <section class="tool-section">
+          <div class="section-title"><i class="fa-solid fa-hand-pointer"></i> 操作模式</div>
+          <div class="mode-switcher">
+            <button class="mode-btn" data-mode="pan" title="移動與縮放地圖">
+              <i class="fa-solid fa-up-down-left-right"></i>
+              <span>移動地圖</span>
+            </button>
+            <button class="mode-btn active" data-mode="draw" title="在地圖上自由繪圖">
+              <i class="fa-solid fa-pen-nib"></i>
+              <span>畫家鄉</span>
+            </button>
+            <button class="mode-btn" data-mode="pin" title="點擊地圖新增景點與故事">
+              <i class="fa-solid fa-map-pin"></i>
+              <span>標註故事</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 繪圖工具 -->
+        <section class="tool-section" id="drawing-tools-section">
+          <div class="section-title"><i class="fa-solid fa-toolbox"></i> 繪圖工具</div>
+          <div class="tool-grid">
+            <button class="tool-btn active" data-tool="pen" title="畫筆">
+              <i class="fa-solid fa-pen"></i>
+              <span>畫筆</span>
+            </button>
+            <button class="tool-btn" data-tool="highlighter" title="螢光筆">
+              <i class="fa-solid fa-highlighter"></i>
+              <span>螢光筆</span>
+            </button>
+            <button class="tool-btn" data-tool="eraser" title="橡皮擦">
+              <i class="fa-solid fa-eraser"></i>
+              <span>橡皮擦</span>
+            </button>
+            <button class="tool-btn" data-tool="line" title="直線">
+              <i class="fa-solid fa-slash"></i>
+              <span>直線</span>
+            </button>
+            <button class="tool-btn" data-tool="arrow" title="路線箭頭">
+              <i class="fa-solid fa-arrow-right-long"></i>
+              <span>箭頭</span>
+            </button>
+            <button class="tool-btn" data-tool="rect" title="矩形框">
+              <i class="fa-regular fa-square"></i>
+              <span>矩形</span>
+            </button>
+            <button class="tool-btn" data-tool="circle" title="圓形框">
+              <i class="fa-regular fa-circle"></i>
+              <span>圓形</span>
+            </button>
+            <button class="tool-btn" data-tool="text" title="文字標籤">
+              <i class="fa-solid fa-font"></i>
+              <span>文字</span>
+            </button>
+            <button class="tool-btn" data-tool="stamp" title="家鄉圖示印章">
+              <i class="fa-solid fa-icons"></i>
+              <span>印章</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 印章選擇器（當選擇印章工具時顯示） -->
+        <section class="tool-section hidden" id="stamp-picker-section">
+          <div class="section-title"><i class="fa-solid fa-stamp"></i> 選擇家鄉印章</div>
+          <div id="stamp-grid" class="stamp-grid"></div>
+        </section>
+
+        <!-- 顏色與筆刷設定 -->
+        <section class="tool-section">
+          <div class="section-title"><i class="fa-solid fa-droplet"></i> 色彩與筆刷</div>
+          <div class="color-palette" id="color-palette"></div>
+          <div class="custom-color-row">
+            <label for="input-custom-color"><i class="fa-solid fa-palette"></i> 自訂顏色</label>
+            <input type="color" id="input-custom-color" value="#e63946" />
+          </div>
+          <div class="slider-row">
+            <label for="input-brush-size">
+              <i class="fa-solid fa-sliders"></i> 粗細：<strong id="brush-size-label">6</strong> px
+            </label>
+            <input type="range" id="input-brush-size" min="2" max="40" value="6" />
+          </div>
+          <div class="slider-row">
+            <label for="input-map-opacity">
+              <i class="fa-solid fa-layer-group"></i> 底圖顯現：<strong id="map-opacity-label">100</strong>%
+            </label>
+            <input type="range" id="input-map-opacity" min="10" max="100" value="100" />
+          </div>
+        </section>
+
+        <!-- 復原與畫布控制 -->
+        <section class="tool-section">
+          <div class="section-title"><i class="fa-solid fa-clock-rotate-left"></i> 編輯紀錄</div>
+          <div class="history-actions">
+            <button id="btn-undo" class="btn btn-outline btn-block" disabled>
+              <i class="fa-solid fa-rotate-left"></i> 上一步
+            </button>
+            <button id="btn-redo" class="btn btn-outline btn-block" disabled>
+              <i class="fa-solid fa-rotate-right"></i> 重做
+            </button>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- 中央地圖與繪圖畫布區域 -->
+    <section class="canvas-stage" aria-label="地圖與繪圖畫布">
+      <!-- 頂部浮動狀態列 -->
+      <div class="stage-floating-bar">
+        <div class="project-meta">
+          <i class="fa-solid fa-pen-ruler"></i>
+          <input type="text" id="input-project-title" value="我的家鄉故事地圖" placeholder="輸入作品名稱..." aria-label="作品名稱" />
+          <span class="divider">|</span>
+          <i class="fa-solid fa-user-graduate"></i>
+          <input type="text" id="input-author-name" value="" placeholder="學生姓名 / 班級" aria-label="作者姓名" />
+        </div>
+        <div class="stage-indicators">
+          <span id="autosave-status" class="status-pill" title="系統會自動暫儲您的進度">
+            <i class="fa-solid fa-cloud-check"></i> 已自動暫儲
+          </span>
+          <span id="map-engine-badge" class="status-pill engine-badge" title="目前使用的地圖引擎">
+            <i class="fa-solid fa-map"></i> <span>標準定位圖</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- 地圖容器 -->
+      <div id="map-wrapper" class="map-wrapper">
+        <div id="leaflet-map" class="map-layer"></div>
+        <div id="google-map" class="map-layer hidden"></div>
+      </div>
+
+      <!-- 透明繪圖畫布（覆蓋於地圖上方） -->
+      <canvas id="draw-canvas" class="draw-canvas"></canvas>
+
+      <!-- 地圖縮放與圖層快捷鍵 -->
+      <div class="map-quick-controls">
+        <button id="btn-zoom-in" class="floating-ctrl-btn" title="放大地圖">
+          <i class="fa-solid fa-plus"></i>
+        </button>
+        <button id="btn-zoom-out" class="floating-ctrl-btn" title="縮小地圖">
+          <i class="fa-solid fa-minus"></i>
+        </button>
+        <button id="btn-toggle-map-style" class="floating-ctrl-btn" title="切換地圖樣式（街道 / 衛星 / 淡雅）">
+          <i class="fa-solid fa-satellite"></i>
+        </button>
+      </div>
+
+      <!-- 操作提示橫幅 -->
+      <div id="mode-hint-banner" class="mode-hint-banner">
+        <i class="fa-solid fa-circle-info"></i>
+        <span id="mode-hint-text">目前為「畫家鄉」模式：可直接在地圖上繪圖；若要移動或縮放地圖，請切換至「移動地圖」或使用右側 +/- 按鈕。</span>
+      </div>
+    </section>
+
+    <!-- 右側家鄉故事與景點列表 -->
+    <aside id="stories-sidebar" class="sidebar sidebar-right" aria-label="家鄉景點與故事">
+      <div class="sidebar-header">
+        <h2><i class="fa-solid fa-book-open-reader"></i> 家鄉故事集 <span id="story-count-badge" class="badge">0</span></h2>
+        <button id="btn-close-stories" class="icon-btn mobile-only" aria-label="關閉故事集">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="story-toolbar">
+        <button id="btn-add-story-mode" class="btn btn-primary btn-block">
+          <i class="fa-solid fa-location-dot"></i> 點擊地圖標註新景點
+        </button>
+      </div>
+
+      <div id="story-list" class="sidebar-scroll story-list">
+        <div class="empty-state">
+          <i class="fa-solid fa-map-signs"></i>
+          <p>尚未標註任何家鄉景點</p>
+          <small>點擊上方按鈕或切換至「標註故事」模式，在地圖上點選喜愛的景點寫下故事吧！</small>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 頁尾（含 FB 粉絲專頁連結與版權宣告） -->
+  <footer class="app-footer">
+    <div class="footer-social">
+      <a href="https://www.facebook.com/happyliyuchilltiger/" target="_blank" rel="noopener noreferrer" class="fb-link" title="前往快樂鯉魚秋老虎 Facebook 粉絲專頁">
+        <i class="fa-brands fa-facebook"></i>
+        <span>快樂鯉魚秋老虎</span>
+      </a>
+    </div>
+    <div class="footer-copyright">
+      Copyright &copy; Liyuchiutiger Gongminshen
+    </div>
+  </footer>
+
+  <!-- 左下角可自由拖曳與懸停發光抖動吉祥物 -->
+  <div id="mascot-widget" class="mascot-widget" title="拖曳我可以移動到任何地方喔！" role="img" aria-label="LiyuChillGuy 吉祥物">
+    <img src="image/LiyuChillGuy.svg" alt="LiyuChillGuy 吉祥物" draggable="false" />
+    <div class="mascot-tooltip">
+      <i class="fa-solid fa-sparkles"></i> 拖曳我到任何地方！
+    </div>
+  </div>
+
+  <!-- 彈窗：新增／編輯家鄉景點故事 -->
+  <div id="modal-story" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-story-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-story-title"><i class="fa-solid fa-map-pin"></i> 標註家鄉景點與故事</h3>
+        <button class="icon-btn modal-close" data-close="modal-story" aria-label="關閉視窗">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form id="form-story" class="modal-body">
+        <input type="hidden" id="story-id" />
+        <input type="hidden" id="story-lat" />
+        <input type="hidden" id="story-lng" />
+
+        <div class="form-group">
+          <label for="story-name"><i class="fa-solid fa-signature"></i> 景點名稱 *</label>
+          <input type="text" id="story-name" required placeholder="例如：阿公的雜貨店、百年大榕樹..." maxlength="40" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="story-category"><i class="fa-solid fa-tags"></i> 景點分類</label>
+            <select id="story-category"></select>
+          </div>
+          <div class="form-group">
+            <label for="story-mood"><i class="fa-solid fa-heart"></i> 喜愛程度</label>
+            <select id="story-mood">
+              <option value="5">5 顆星 - 最愛的家鄉秘境</option>
+              <option value="4">4 顆星 - 非常推薦來走走</option>
+              <option value="3">3 顆星 - 充滿回憶的地方</option>
+              <option value="2">2 顆星 - 特別的家鄉風景</option>
+              <option value="1">1 顆星 - 路過的小驚喜</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="story-content"><i class="fa-solid fa-feather-pointed"></i> 家鄉故事 *</label>
+          <textarea id="story-content" rows="4" required placeholder="寫下這個地方發生過什麼有趣的事、為什麼喜歡這裡，或想介紹給大家的原因..."></textarea>
+        </div>
+
+        <div class="coord-display">
+          <i class="fa-solid fa-location-crosshairs"></i>
+          <span id="story-coord-text">經緯度：--</span>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-delete-story" class="btn btn-danger hidden">
+            <i class="fa-solid fa-trash-can"></i> 刪除景點
+          </button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-outline modal-close" data-close="modal-story">
+              <i class="fa-solid fa-ban"></i> 取消
+            </button>
+            <button type="submit" class="btn btn-primary">
+              <i class="fa-solid fa-floppy-disk"></i> 儲存故事
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 彈窗：Google Maps 與底圖設定 -->
+  <div id="modal-map-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-map-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-map-title"><i class="fa-brands fa-google"></i> Google Map 定位與底圖設定</h3>
+        <button class="icon-btn modal-close" data-close="modal-map-settings" aria-label="關閉視窗">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="info-callout">
+          <i class="fa-solid fa-circle-info"></i>
+          <div>
+            <strong>地圖引擎說明：</strong>
+            <p>本系統預設提供「標準定位圖」讓老師與學生免金鑰即可直接使用定位與繪圖。若您擁有 <strong>Google Maps JavaScript API Key</strong>，填入下方即可切換為官方 Google Maps 圖層與地址定位服務！</p>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="input-gmaps-key"><i class="fa-solid fa-key"></i> Google Maps API Key（選填）</label>
+          <input type="password" id="input-gmaps-key" placeholder="貼上您的 AIza... API Key" />
+          <small class="form-hint">金鑰僅儲存於您的瀏覽器本機（localStorage），不會上傳至任何伺服器。</small>
+        </div>
+
+        <div class="form-group">
+          <label for="select-map-engine"><i class="fa-solid fa-map"></i> 偏好地圖引擎</label>
+          <select id="select-map-engine">
+            <option value="leaflet">標準定位圖（免金鑰、匯出圖檔支援完整底圖）</option>
+            <option value="google">Google Maps（需填入上方 API Key）</option>
+          </select>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-clear-gmaps-key" class="btn btn-outline">
+            <i class="fa-solid fa-eraser"></i> 清除金鑰
+          </button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-outline modal-close" data-close="modal-map-settings">取消</button>
+            <button type="button" id="btn-save-map-settings" class="btn btn-primary">
+              <i class="fa-solid fa-check"></i> 套用設定
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 彈窗：匯出圖檔選項 -->
+  <div id="modal-export-image" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-export-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-export-title"><i class="fa-solid fa-image"></i> 匯出家鄉作品圖檔</h3>
+        <button class="icon-btn modal-close" data-close="modal-export-image" aria-label="關閉視窗">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label><i class="fa-solid fa-wand-magic-sparkles"></i> 選擇匯出樣式</label>
+          <div class="export-options">
+            <label class="radio-card">
+              <input type="radio" name="export-layout" value="poster" checked />
+              <div class="radio-card-body">
+                <i class="fa-solid fa-newspaper"></i>
+                <div>
+                  <strong>家鄉故事海報（推薦）</strong>
+                  <small>包含作品標題、作者姓名、地圖畫作與所有景點故事圖例卡片</small>
+                </div>
+              </div>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="export-layout" value="canvas" />
+              <div class="radio-card-body">
+                <i class="fa-solid fa-crop-simple"></i>
+                <div>
+                  <strong>純地圖畫布</strong>
+                  <small>僅匯出地圖底圖、手繪創作與景點圖釘標記</small>
+                </div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-outline modal-close" data-close="modal-export-image">取消</button>
+            <button type="button" id="btn-confirm-export-png" class="btn btn-success">
+              <i class="fa-solid fa-download"></i> 下載 PNG 圖檔
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 彈窗：文字輸入工具 -->
+  <div id="modal-text-input" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-text-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="modal-text-title"><i class="fa-solid fa-font"></i> 新增文字標籤</h3>
+        <button class="icon-btn modal-close" data-close="modal-text-input" aria-label="關閉視窗">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form id="form-text-input" class="modal-body">
+        <div class="form-group">
+          <label for="input-canvas-text">輸入要顯示在地圖上的文字</label>
+          <input type="text" id="input-canvas-text" required placeholder="例如：我家、秘密基地..." maxlength="30" />
+        </div>
+        <div class="modal-footer">
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-outline modal-close" data-close="modal-text-input">取消</button>
+            <button type="submit" class="btn btn-primary">
+              <i class="fa-solid fa-check"></i> 放置文字
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast 通知容器 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- 第三方函式庫 -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- 應用程式模組（依相依順序載入，支援直接開啟與靜態部署） -->
+  <script src="js/config.js" defer></script>
+  <script src="js/mapManager.js" defer></script>
+  <script src="js/drawingEngine.js" defer></script>
+  <script src="js/storyManager.js" defer></script>
+  <script src="js/exportManager.js" defer></script>
+  <script src="js/mascot.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
