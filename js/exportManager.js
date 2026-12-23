@@ -36,7 +36,8 @@
           zoom: view.zoom,
           opacity: opacityInput ? Number(opacityInput.value) : 100
         },
-        drawingDataUrl: this.drawingEngine.exportDataURL(),
+        showPinLabels: this.storyManager.showLabels,
+        drawingObjects: this.drawingEngine.exportObjects(),
         stories: this.storyManager.getStories()
       };
     }
@@ -111,9 +112,9 @@
     }
 
     /**
-     * 匯出高畫質 PNG 圖檔（支援「家鄉故事海報」與「純地圖畫布」）
+     * 合成高畫質 PNG 作品圖檔並回傳 { blob, dataUrl, filename }
      */
-    async exportPNG(layout = "poster") {
+    async composePNGResult(layout = "poster") {
       const state = this.collectProjectState();
       const drawCanvas = this.drawingEngine.canvas;
       const stageW = drawCanvas.width || 900;
@@ -141,11 +142,12 @@
       }
       mCtx.restore();
 
-      // 疊加學生手繪畫布
-      mCtx.drawImage(drawCanvas, 0, 0);
+      // 疊加學生手繪向量畫布（不含選取框）
+      const cleanDrawCanvas = this.drawingEngine.renderToOffscreenCanvas();
+      mCtx.drawImage(cleanDrawCanvas, 0, 0);
 
       // 疊加景點圖釘與名稱標籤
-      this._drawStoryPinsOnCanvas(mCtx, state.stories);
+      this._drawStoryPinsOnCanvas(mCtx, state.stories, state.showPinLabels !== false);
 
       // 2. 根據選擇的版面輸出
       let finalCanvas = mapStageCanvas;
@@ -154,8 +156,111 @@
       }
 
       const safeTitle = (state.meta.title || "我的家鄉").replace(/[\\/:*?"<>|]/g, "_");
+      const filename = `${safeTitle}_DrawHometown.png`;
       const dataUrl = finalCanvas.toDataURL("image/png");
-      this._triggerDownload(dataUrl, `${safeTitle}_DrawHometown.png`);
+      const blob = await new Promise((resolve) => finalCanvas.toBlob(resolve, "image/png"));
+      return { blob, dataUrl, filename };
+    }
+
+    /**
+     * 匯出高畫質 PNG 圖檔（支援「家鄉故事海報」與「純地圖畫布」）
+     */
+    async exportPNG(layout = "poster") {
+      const { dataUrl, filename } = await this.composePNGResult(layout);
+      this._triggerDownload(dataUrl, filename);
+    }
+
+    /**
+     * 將目前畫好的作品壓縮編碼為可分享的 URL（#share=...）
+     */
+    async buildShareURL() {
+      const state = this.collectProjectState();
+      const compactState = {
+        app: "DrawHometown",
+        v: Config.APP_VERSION,
+        meta: state.meta,
+        map: state.map,
+        stories: state.stories,
+        objs: state.drawingObjects
+      };
+
+      const jsonStr = JSON.stringify(compactState);
+      const encoded = await this._compressStringToBase64Url(jsonStr);
+      const baseUrl = window.location.href.split("#")[0];
+      const fullUrl = `${baseUrl}#share=${encoded}`;
+      return { url: fullUrl, length: fullUrl.length };
+    }
+
+    /**
+     * 從網址 Hash 解析分享的作品資料
+     */
+    async parseShareURL(hash) {
+      if (!hash || !hash.startsWith("#share=")) return null;
+      const encoded = hash.slice("#share=".length);
+      if (!encoded) return null;
+      const jsonStr = await this._decompressBase64UrlToString(encoded);
+      const data = JSON.parse(jsonStr);
+      if (!data || data.app !== "DrawHometown") {
+        throw new Error("分享連結格式無效");
+      }
+      return {
+        app: "DrawHometown",
+        version: data.v || Config.APP_VERSION,
+        meta: data.meta || {},
+        map: data.map || {},
+        stories: data.stories || [],
+        drawingObjects: data.objs || []
+      };
+    }
+
+    _isCanvasBlank(canvas) {
+      const ctx = canvas.getContext("2d");
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 3; i < pixels.length; i += 4) {
+        if (pixels[i] !== 0) return false;
+      }
+      return true;
+    }
+
+    async _compressStringToBase64Url(str) {
+      const bytes = new TextEncoder().encode(str);
+      if (typeof CompressionStream !== "undefined") {
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+        const compressedBuf = await new Response(stream).arrayBuffer();
+        return "gz_" + this._uint8ToBase64Url(new Uint8Array(compressedBuf));
+      }
+      return "raw_" + this._uint8ToBase64Url(bytes);
+    }
+
+    async _decompressBase64UrlToString(encoded) {
+      if (encoded.startsWith("gz_")) {
+        const bytes = this._base64UrlToUint8(encoded.slice(3));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return await new Response(stream).text();
+      }
+      const raw = encoded.startsWith("raw_") ? encoded.slice(4) : encoded;
+      const bytes = this._base64UrlToUint8(raw);
+      return new TextDecoder().decode(bytes);
+    }
+
+    _uint8ToBase64Url(uint8) {
+      let binary = "";
+      const chunkSize = 0x8000;
+      for (let i = 0; i < uint8.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, uint8.subarray(i, i + chunkSize));
+      }
+      return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    _base64UrlToUint8(base64Url) {
+      let b64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
     }
 
     /**
@@ -206,7 +311,7 @@
       );
     }
 
-    _drawStoryPinsOnCanvas(ctx, stories) {
+    _drawStoryPinsOnCanvas(ctx, stories, showLabels = true) {
       stories.forEach((story, idx) => {
         const pt = this.mapManager.latLngToContainerPoint(story.lat, story.lng);
         const cat = Config.STORY_CATEGORIES.find((c) => c.id === story.category) || Config.STORY_CATEGORIES[0];
@@ -228,21 +333,23 @@
         ctx.textBaseline = "middle";
         ctx.fillText(cat.unicode, pt.x, pt.y - 14);
 
-        // 景點名稱標籤
-        const label = `${idx + 1}. ${story.name}`;
-        ctx.font = '700 12px "Noto Sans TC", sans-serif';
-        const textW = ctx.measureText(label).width;
-        const boxW = textW + 14;
-        const boxH = 22;
-        const boxX = pt.x - boxW / 2;
-        const boxY = pt.y + 4;
+        // 景點名稱標籤（依使用者選擇是否顯示）
+        if (showLabels) {
+          const label = `${idx + 1}. ${story.name}`;
+          ctx.font = '700 12px "Noto Sans TC", sans-serif';
+          const textW = ctx.measureText(label).width;
+          const boxW = textW + 14;
+          const boxH = 22;
+          const boxX = pt.x - boxW / 2;
+          const boxY = pt.y + 4;
 
-        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-        this._roundRect(ctx, boxX, boxY, boxW, boxH, 6);
-        ctx.fill();
+          ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+          this._roundRect(ctx, boxX, boxY, boxW, boxH, 6);
+          ctx.fill();
 
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(label, pt.x, boxY + boxH / 2 + 1);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(label, pt.x, boxY + boxH / 2 + 1);
+        }
         ctx.restore();
       });
     }

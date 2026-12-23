@@ -9,7 +9,7 @@
 
   class App {
     constructor() {
-      this.currentMode = "draw"; // pan | draw | pin
+      this.currentMode = "pan"; // pan | draw | pin
       this.pendingTextPos = null;
       this.autosaveTimer = null;
 
@@ -23,18 +23,20 @@
     async init() {
       this._initUIOptions();
 
-      this.drawingEngine = new DrawHometown.DrawingEngine("draw-canvas", {
+      this.drawingEngine = new DrawHometown.DrawingEngine("draw-canvas", this.mapManager, {
         onChange: () => this._scheduleAutosave(),
         onTextRequest: (x, y) => this._openTextModal(x, y),
         onHistoryUpdate: ({ canUndo, canRedo }) => {
           document.getElementById("btn-undo").disabled = !canUndo;
           document.getElementById("btn-redo").disabled = !canRedo;
-        }
+        },
+        onSelectionChange: (sel) => this._updateSelectionToolbar(sel)
       });
 
       this.storyManager = new DrawHometown.StoryManager(this.mapManager, {
         onChange: () => this._scheduleAutosave(),
-        onEditStory: (story) => this._openStoryModal(story)
+        onEditStory: (story) => this._openStoryModal(story),
+        onPositionChange: () => this.showToast("已更新景點標註位置", "success")
       });
 
       this.exportManager = new DrawHometown.ExportManager(
@@ -45,21 +47,44 @@
 
       this.mascotController = new DrawHometown.MascotController("mascot-widget");
 
-      // 嘗試載入預設暫儲
-      const saved = this.exportManager.loadFromLocalStorage();
+      // 優先檢查網址是否帶有分享作品參數（#share=...），否則載入預設暫儲
+      let initialProject = null;
+      let loadedFromShare = false;
+      if (window.location.hash && window.location.hash.startsWith("#share=")) {
+        try {
+          initialProject = await this.exportManager.parseShareURL(window.location.hash);
+          loadedFromShare = Boolean(initialProject);
+        } catch (err) {
+          this.showToast("分享連結解析失敗，已載入本機暫儲作品", "warning");
+        }
+      }
+      if (!initialProject) {
+        initialProject = this.exportManager.loadFromLocalStorage();
+      }
+
       await this.mapManager.init({
-        center: saved && saved.map && saved.map.center ? saved.map.center : Config.DEFAULT_CENTER,
-        zoom: saved && saved.map && saved.map.zoom ? saved.map.zoom : Config.DEFAULT_ZOOM,
+        center: initialProject && initialProject.map && initialProject.map.center
+          ? initialProject.map.center
+          : Config.DEFAULT_CENTER,
+        zoom: initialProject && initialProject.map && initialProject.map.zoom
+          ? initialProject.map.zoom
+          : Config.DEFAULT_ZOOM,
+        onRenderSync: () => this.drawingEngine.render(),
         onViewChange: () => this._scheduleAutosave()
       });
 
-      if (saved) {
-        await this._applyProjectState(saved, false);
-        this.showToast("已自動載入您上次暫儲的家鄉創作", "success");
+      if (initialProject) {
+        await this._applyProjectState(initialProject, !loadedFromShare);
+        if (loadedFromShare) {
+          const title = (initialProject.meta && initialProject.meta.title) || "我的家鄉故事地圖";
+          this.showToast(`已載入分享的家鄉作品：《${title}》`, "success");
+        } else {
+          this.showToast("已自動載入您上次暫儲的家鄉創作", "success");
+        }
       }
 
       this._bindEvents();
-      this.setMode("draw");
+      this.setMode("pan");
     }
 
     /**
@@ -126,10 +151,36 @@
           document.querySelectorAll(".tool-btn").forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           const tool = btn.dataset.tool;
-          this.drawingEngine.tool = tool;
+          this.drawingEngine.setTool(tool);
           document.getElementById("stamp-picker-section").classList.toggle("hidden", tool !== "stamp");
           this.setMode("draw");
         });
+      });
+
+      // 選取物件工具列（群組、解散、刪除）與 Delete 鍵快捷刪除
+      document.getElementById("btn-group-selected").addEventListener("click", () => {
+        if (this.drawingEngine.groupSelected()) {
+          this.showToast("已將選取的物件設為群組！", "success");
+        }
+      });
+      document.getElementById("btn-ungroup-selected").addEventListener("click", () => {
+        if (this.drawingEngine.ungroupSelected()) {
+          this.showToast("已解散群組", "info");
+        }
+      });
+      document.getElementById("btn-delete-selected").addEventListener("click", () => {
+        if (this.drawingEngine.deleteSelected()) {
+          this.showToast("已刪除選取的物件", "info");
+        }
+      });
+      window.addEventListener("keydown", (e) => {
+        if (e.key !== "Delete" && e.key !== "Backspace") return;
+        const tag = (document.activeElement && document.activeElement.tagName) || "";
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (this.drawingEngine.deleteSelected()) {
+          e.preventDefault();
+          this.showToast("已刪除選取的物件", "info");
+        }
       });
 
       // 自訂顏色與筆刷粗細
@@ -157,11 +208,27 @@
 
       // 地圖搜尋與定位
       const searchInput = document.getElementById("input-search-place");
+      const searchBanner = document.getElementById("search-location-banner");
+      const searchNameEl = document.getElementById("search-location-name");
+
+      const showSearchedPlace = (lat, lng, label) => {
+        this.mapManager.showSearchMarker(lat, lng, label);
+        if (searchNameEl) searchNameEl.textContent = label;
+        if (searchBanner) searchBanner.classList.remove("hidden");
+      };
+
+      const hideSearchedPlace = () => {
+        this.mapManager.clearSearchMarker();
+        if (searchBanner) searchBanner.classList.add("hidden");
+      };
+
       const doSearch = async () => {
         try {
           this.showToast("正在搜尋地點...", "info");
           const res = await this.mapManager.searchPlace(searchInput.value);
-          this.showToast(`已定位至：${res.displayName.split(",")[0]}`, "success");
+          const shortName = (res.displayName || searchInput.value).split(",")[0].trim();
+          showSearchedPlace(res.lat, res.lng, shortName);
+          this.showToast(`已定位至：${shortName}`, "success");
           this._scheduleAutosave();
         } catch (err) {
           this.showToast(err.message, "danger");
@@ -178,13 +245,22 @@
       document.getElementById("btn-locate-me").addEventListener("click", async () => {
         try {
           this.showToast("正在取得您的 GPS 位置...", "info");
-          await this.mapManager.locateMe();
+          const pos = await this.mapManager.locateMe();
+          showSearchedPlace(pos.lat, pos.lng, "我目前的位置");
           this.showToast("已定位至您目前的位置！", "success");
           this._scheduleAutosave();
         } catch (err) {
           this.showToast(err.message, "danger");
         }
       });
+
+      document.getElementById("btn-pin-searched-place").addEventListener("click", () => {
+        const loc = this.mapManager.lastSearchLocation;
+        if (!loc) return;
+        this._openStoryModal(null, { lat: loc.lat, lng: loc.lng }, loc.name);
+      });
+
+      document.getElementById("btn-clear-search-pin").addEventListener("click", hideSearchedPlace);
 
       // 右側浮動地圖控制
       document.getElementById("btn-zoom-in").addEventListener("click", () => this.mapManager.zoomIn());
@@ -194,20 +270,18 @@
         this.showToast(`已切換底圖樣式：${styleName}`, "info");
       });
 
-      // 點擊畫布放置景點故事圖釘
-      document.getElementById("draw-canvas").addEventListener("click", (e) => {
-        if (this.currentMode !== "pin") return;
-        const rect = e.target.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const latLng = this.mapManager.containerPointToLatLng(x, y);
-        this._openStoryModal(null, latLng);
-      });
+      // 點擊或拖曳畫布上的標註圖釘 + 右鍵拖曳地圖 + 滾輪縮放地圖 + 標註前預覽游標
+      this._bindCanvasMapInteractions();
 
       document.getElementById("btn-add-story-mode").addEventListener("click", () => {
         this.setMode("pin");
         this._closeMobileDrawers();
         this.showToast("請在地圖上點擊想要標註的景點位置", "info");
+      });
+
+      document.getElementById("toggle-show-pin-labels").addEventListener("change", (e) => {
+        this.storyManager.setShowLabels(e.target.checked);
+        this._scheduleAutosave();
       });
 
       // 作品標題與作者名稱變動自動暫儲
@@ -232,7 +306,10 @@
           this.showToast("已更新景點故事", "success");
         } else {
           this.storyManager.addStory(payload);
-          this.showToast("已新增家鄉景點故事！", "success");
+          this.mapManager.clearSearchMarker();
+          const searchBanner = document.getElementById("search-location-banner");
+          if (searchBanner) searchBanner.classList.add("hidden");
+          this.showToast("已新增家鄉景點！", "success");
         }
         this._closeModal("modal-story");
       });
@@ -341,6 +418,9 @@
         btn.addEventListener("click", () => this._closeModal(btn.dataset.close));
       });
 
+      // 分享網站功能
+      this._bindShareEvents();
+
       // RWD 側欄開關
       const toolsSidebar = document.getElementById("tools-sidebar");
       const storiesSidebar = document.getElementById("stories-sidebar");
@@ -372,19 +452,284 @@
       canvas.classList.remove("mode-pan", "mode-draw", "mode-pin");
       canvas.classList.add("mode-" + mode);
 
+      const pinPreview = document.getElementById("pin-cursor-preview");
+      if (pinPreview && mode !== "pin") {
+        pinPreview.classList.add("hidden");
+      }
+
       const hintEl = document.getElementById("mode-hint-text");
       if (hintEl) {
         if (mode === "pan") {
-          hintEl.textContent = "目前為「移動地圖」模式：可自由拖曳與滾輪縮放地圖，尋找您的家鄉位置。";
+          hintEl.textContent = "目前為「移動地圖」模式：可自由拖曳地圖、滾輪縮放，或直接拖曳圖釘調整位置。";
         } else if (mode === "draw") {
-          hintEl.textContent = "目前為「畫家鄉」模式：可直接在地圖上繪圖；若要移動地圖，請切換至「移動地圖」或使用右側 +/- 按鈕。";
+          hintEl.textContent = "目前為「畫家鄉」模式：左鍵直接繪圖，按住右鍵可拖曳地圖、滾輪可縮放大小！";
         } else if (mode === "pin") {
-          hintEl.textContent = "目前為「標註故事」模式：請直接點擊地圖上喜愛的景點位置，寫下您的家鄉故事！";
+          hintEl.textContent = "目前為「標註故事」模式：移動滑鼠預覽位置，點擊放置標註，或拖曳現有圖釘移動位置！";
         }
       }
     }
 
-    _openStoryModal(story = null, latLng = null) {
+    /**
+     * 綁定畫布與地圖的互動：右鍵拖曳地圖、滾輪縮放、標註前預覽圖示、拖曳現有標註
+     */
+    _bindCanvasMapInteractions() {
+      const canvas = document.getElementById("draw-canvas");
+      const stage = canvas.parentElement;
+      const pinPreview = document.getElementById("pin-cursor-preview");
+      const previewLabel = pinPreview ? pinPreview.querySelector(".pin-preview-label") : null;
+
+      let isRightPanning = false;
+      let lastPanX = 0;
+      let lastPanY = 0;
+
+      let draggingStory = null;
+      let dragMoved = false;
+      let dragStartX = 0;
+      let dragStartY = 0;
+
+      // 阻止畫布與地圖右鍵預設選單
+      stage.addEventListener("contextmenu", (e) => e.preventDefault());
+
+      // 滑鼠滾輪縮放地圖（於繪圖與標註模式下皆可使用）
+      canvas.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          const rect = canvas.getBoundingClientRect();
+          this.mapManager.zoomAtPoint(e.deltaY, e.clientX - rect.left, e.clientY - rect.top);
+          this._scheduleAutosave();
+        },
+        { passive: false }
+      );
+
+      canvas.addEventListener("pointerdown", (e) => {
+        // 右鍵按住拖曳地圖
+        if (e.button === 2) {
+          e.preventDefault();
+          isRightPanning = true;
+          lastPanX = e.clientX;
+          lastPanY = e.clientY;
+          canvas.classList.add("right-panning");
+          return;
+        }
+
+        // 標註模式：檢查是否點到現有圖釘（可拖曳移動或點擊編輯）
+        if (this.currentMode === "pin" && e.button === 0) {
+          const rect = canvas.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          const hit = this.storyManager.findStoryNearPoint(x, y);
+          if (hit) {
+            draggingStory = hit;
+            dragMoved = false;
+            dragStartX = x;
+            dragStartY = y;
+            canvas.setPointerCapture(e.pointerId);
+          }
+        }
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        if (isRightPanning) {
+          const dx = lastPanX - e.clientX;
+          const dy = lastPanY - e.clientY;
+          lastPanX = e.clientX;
+          lastPanY = e.clientY;
+          this.mapManager.panBy(dx, dy);
+          return;
+        }
+
+        if (draggingStory) {
+          const rect = canvas.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          if (Math.hypot(x - dragStartX, y - dragStartY) > 4) {
+            dragMoved = true;
+          }
+          if (dragMoved) {
+            const newLatLng = this.mapManager.containerPointToLatLng(x, y);
+            this.storyManager.updateStoryPosition(draggingStory.id, newLatLng.lat, newLatLng.lng, true);
+          }
+          return;
+        }
+
+        // 標註模式下更新跟隨游標的預覽圖示位置
+        if (this.currentMode === "pin" && pinPreview) {
+          const rect = canvas.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+          if (inside) {
+            const hit = this.storyManager.findStoryNearPoint(x, y);
+            pinPreview.style.left = `${x}px`;
+            pinPreview.style.top = `${y}px`;
+            pinPreview.classList.remove("hidden");
+            if (previewLabel) {
+              previewLabel.textContent = hit ? "拖曳移動或點擊編輯" : "點擊放置標註";
+            }
+          } else {
+            pinPreview.classList.add("hidden");
+          }
+        }
+      });
+
+      window.addEventListener("pointerup", (e) => {
+        if (isRightPanning && e.button === 2) {
+          isRightPanning = false;
+          canvas.classList.remove("right-panning");
+          this._scheduleAutosave();
+          return;
+        }
+
+        if (draggingStory) {
+          const targetStory = draggingStory;
+          const moved = dragMoved;
+          draggingStory = null;
+          dragMoved = false;
+          try {
+            canvas.releasePointerCapture(e.pointerId);
+          } catch (err) {
+            // 忽略
+          }
+          if (moved) {
+            this.showToast(`已移動「${targetStory.name}」的標註位置`, "success");
+          } else {
+            this._openStoryModal(targetStory);
+          }
+        }
+      });
+
+      canvas.addEventListener("pointerleave", () => {
+        if (pinPreview && !draggingStory) {
+          pinPreview.classList.add("hidden");
+        }
+      });
+
+      canvas.addEventListener("click", (e) => {
+        if (this.currentMode !== "pin") return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        // 若點擊位置有現有圖釘，交由 pointerup 處理（避免重複彈出新增視窗）
+        if (this.storyManager.findStoryNearPoint(x, y)) return;
+        const latLng = this.mapManager.containerPointToLatLng(x, y);
+        this._openStoryModal(null, latLng);
+      });
+    }
+
+    /**
+     * 綁定分享自己畫好的作品按鈕與彈窗互動
+     */
+    _bindShareEvents() {
+      const shareBtn = document.getElementById("btn-share-site");
+      const previewImg = document.getElementById("share-poster-preview");
+      const previewLoading = document.getElementById("share-preview-loading");
+      const copyImageBtn = document.getElementById("btn-copy-share-image");
+      const nativeBtn = document.getElementById("btn-native-share");
+      const downloadBtn = document.getElementById("btn-share-download-png");
+      const urlInput = document.getElementById("input-share-url");
+      const urlHint = document.getElementById("share-url-hint");
+      const copyUrlBtn = document.getElementById("btn-copy-share-url");
+      const qrWrap = document.getElementById("share-qr-wrap");
+      const qrImg = document.getElementById("share-qr-img");
+
+      if (!shareBtn) return;
+
+      let latestPngResult = null;
+
+      shareBtn.addEventListener("click", async () => {
+        this._openModal("modal-share-site");
+        previewLoading.classList.remove("hidden");
+        previewImg.src = "";
+        urlInput.value = "正在產生作品專屬連結...";
+        urlHint.textContent = "";
+        qrWrap.classList.add("hidden");
+
+        try {
+          latestPngResult = await this.exportManager.composePNGResult("poster");
+          previewImg.src = latestPngResult.dataUrl;
+
+          // 檢查裝置是否支援檔案分享
+          if (navigator.canShare && latestPngResult.blob) {
+            const testFile = new File([latestPngResult.blob], latestPngResult.filename, { type: "image/png" });
+            nativeBtn.classList.toggle("hidden", !navigator.canShare({ files: [testFile] }));
+          } else {
+            nativeBtn.classList.add("hidden");
+          }
+        } catch (err) {
+          this.showToast("產生作品預覽失敗", "danger");
+        } finally {
+          previewLoading.classList.add("hidden");
+        }
+
+        try {
+          const { url, length } = await this.exportManager.buildShareURL();
+          urlInput.value = url;
+
+          if (length <= 2800) {
+            qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(url)}`;
+            qrWrap.classList.remove("hidden");
+            urlHint.textContent = "對方掃描 QR Code 或點開連結，即可直接觀看你畫好的家鄉地圖與故事！";
+          } else {
+            qrWrap.classList.add("hidden");
+            urlHint.textContent = `作品筆跡較豐富（連結共 ${length} 字元），已省略 QR Code；建議複製連結或直接「複製作品圖片」分享！`;
+          }
+        } catch (err) {
+          urlInput.value = window.location.href;
+          urlHint.textContent = "作品資料較大，建議直接複製圖片或下載海報分享。";
+        }
+      });
+
+      copyImageBtn.addEventListener("click", async () => {
+        if (!latestPngResult || !latestPngResult.blob) return;
+        try {
+          if (navigator.clipboard && typeof ClipboardItem !== "undefined") {
+            await navigator.clipboard.write([
+              new ClipboardItem({ "image/png": latestPngResult.blob })
+            ]);
+            this.showToast("已複製作品圖片！可直接貼到 LINE、FB 或簡報中", "success");
+          } else {
+            this.showToast("您的瀏覽器不支援複製圖片，請改用「下載海報」", "warning");
+          }
+        } catch (err) {
+          this.showToast("複製圖片失敗，請改用「下載海報」", "warning");
+        }
+      });
+
+      downloadBtn.addEventListener("click", () => {
+        if (!latestPngResult) return;
+        this.exportManager._triggerDownload(latestPngResult.dataUrl, latestPngResult.filename);
+        this.showToast("已下載作品海報！", "success");
+      });
+
+      copyUrlBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(urlInput.value);
+          this.showToast("已複製作品專屬連結！", "success");
+        } catch (err) {
+          urlInput.select();
+          document.execCommand("copy");
+          this.showToast("已複製作品專屬連結！", "success");
+        }
+      });
+
+      nativeBtn.addEventListener("click", async () => {
+        if (!latestPngResult || !latestPngResult.blob) return;
+        const title = document.getElementById("input-project-title").value || "我的家鄉故事地圖";
+        const file = new File([latestPngResult.blob], latestPngResult.filename, { type: "image/png" });
+        try {
+          await navigator.share({
+            title: `${title}｜畫家鄉 DrawHometown`,
+            text: "這是我畫的家鄉故事地圖，快來看看！",
+            files: [file]
+          });
+        } catch (err) {
+          // 使用者取消分享不顯示錯誤
+        }
+      });
+    }
+
+    _openStoryModal(story = null, latLng = null, defaultName = "") {
       const titleEl = document.getElementById("modal-story-title");
       const idEl = document.getElementById("story-id");
       const nameEl = document.getElementById("story-name");
@@ -410,7 +755,7 @@
       } else {
         titleEl.innerHTML = '<i class="fa-solid fa-map-pin"></i> 標註家鄉景點與故事';
         idEl.value = "";
-        nameEl.value = "";
+        nameEl.value = defaultName || "";
         catEl.value = Config.STORY_CATEGORIES[0].id;
         moodEl.value = "5";
         contentEl.value = "";
@@ -459,15 +804,37 @@
         document.getElementById("map-opacity-label").textContent = String(opacity);
         this.mapManager.setOpacity(opacity);
       }
-      if (state.drawingDataUrl) {
-        await this.drawingEngine.loadFromDataURL(state.drawingDataUrl);
+      if (Array.isArray(state.drawingObjects)) {
+        this.drawingEngine.loadObjects(state.drawingObjects);
       } else {
         this.drawingEngine.clear(false);
       }
+      const showLabels = state.showPinLabels !== false;
+      const toggleLabels = document.getElementById("toggle-show-pin-labels");
+      if (toggleLabels) toggleLabels.checked = showLabels;
+      this.storyManager.setShowLabels(showLabels);
       this.storyManager.setStories(state.stories || []);
       if (saveAfter) {
         this.exportManager.saveToLocalStorage();
       }
+    }
+
+    _updateSelectionToolbar(sel) {
+      const toolbar = document.getElementById("selection-toolbar");
+      const countLabel = document.getElementById("selection-count-label");
+      const groupBtn = document.getElementById("btn-group-selected");
+      const ungroupBtn = document.getElementById("btn-ungroup-selected");
+      if (!toolbar) return;
+
+      if (!sel || sel.count === 0) {
+        toolbar.classList.add("hidden");
+        return;
+      }
+
+      toolbar.classList.remove("hidden");
+      countLabel.textContent = `已選 ${sel.count} 個物件`;
+      groupBtn.disabled = !sel.canGroup;
+      ungroupBtn.disabled = !sel.canUngroup;
     }
 
     _scheduleAutosave() {

@@ -11,12 +11,19 @@
     constructor(mapManager, options = {}) {
       this.mapManager = mapManager;
       this.stories = [];
+      this.showLabels = true;
       this.onChangeCallback = options.onChange || null;
       this.onEditStoryCallback = options.onEditStory || null;
+      this.onPositionChangeCallback = options.onPositionChange || null;
 
       this.listEl = document.getElementById("story-list");
       this.countBadgeEl = document.getElementById("story-count-badge");
       this.mobileBadgeEl = document.getElementById("story-badge-mobile");
+    }
+
+    setShowLabels(show) {
+      this.showLabels = Boolean(show);
+      this.render();
     }
 
     setStories(stories) {
@@ -60,6 +67,35 @@
       return this.stories[idx];
     }
 
+    updateStoryPosition(id, lat, lng, rerender = false) {
+      const idx = this.stories.findIndex((s) => s.id === id);
+      if (idx === -1) return null;
+      this.stories[idx].lat = Number(lat);
+      this.stories[idx].lng = Number(lng);
+      if (rerender) {
+        this.render();
+      }
+      this._emitChange();
+      return this.stories[idx];
+    }
+
+    /**
+     * 找出畫布座標附近的標註圖釘（供繪圖/標註模式下直接拖曳移動）
+     */
+    findStoryNearPoint(x, y, radius = 26) {
+      for (let i = this.stories.length - 1; i >= 0; i--) {
+        const story = this.stories[i];
+        const pt = this.mapManager.latLngToContainerPoint(story.lat, story.lng);
+        // 圖釘視覺中心約在錨點上方 16px
+        const dx = x - pt.x;
+        const dy = y - (pt.y - 16);
+        if (Math.hypot(dx, dy) <= radius) {
+          return story;
+        }
+      }
+      return null;
+    }
+
     deleteStory(id) {
       this.stories = this.stories.filter((s) => s.id !== id);
       this.render();
@@ -77,12 +113,22 @@
       if (this.countBadgeEl) this.countBadgeEl.textContent = String(count);
       if (this.mobileBadgeEl) this.mobileBadgeEl.textContent = String(count);
 
-      // 更新地圖圖釘
-      this.mapManager.renderStoryMarkers(this.stories, (story) => {
-        if (this.onEditStoryCallback) {
-          this.onEditStoryCallback(story);
-        }
-      });
+      // 更新地圖圖釘（支援點擊、拖曳移動位置與切換顯示名稱）
+      this.mapManager.renderStoryMarkers(
+        this.stories,
+        (story) => {
+          if (this.onEditStoryCallback) {
+            this.onEditStoryCallback(story);
+          }
+        },
+        (storyId, newLat, newLng) => {
+          this.updateStoryPosition(storyId, newLat, newLng, false);
+          if (this.onPositionChangeCallback) {
+            this.onPositionChangeCallback();
+          }
+        },
+        this.showLabels
+      );
 
       if (!this.listEl) return;
 

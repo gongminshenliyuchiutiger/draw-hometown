@@ -74,6 +74,10 @@
           <i class="fa-solid fa-trash-can"></i>
           <span class="hide-md">一鍵清除</span>
         </button>
+        <button id="btn-share-site" class="btn btn-sm btn-primary" title="分享自己畫好的家鄉作品">
+          <i class="fa-solid fa-share-nodes"></i>
+          <span class="hide-md">分享作品</span>
+        </button>
       </div>
       <button id="btn-toggle-stories" class="icon-btn mobile-only" title="開啟家鄉故事面板" aria-label="開啟家鄉故事面板">
         <i class="fa-solid fa-book-open"></i>
@@ -88,9 +92,17 @@
     <aside id="tools-sidebar" class="sidebar sidebar-left" aria-label="繪圖與標註工具">
       <div class="sidebar-header">
         <h2><i class="fa-solid fa-paintbrush"></i> 創作工具箱</h2>
-        <button id="btn-close-tools" class="icon-btn mobile-only" aria-label="關閉工具箱">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
+        <div class="header-history-actions">
+          <button id="btn-undo" class="icon-btn" title="復原（上一步）" aria-label="復原" disabled>
+            <i class="fa-solid fa-rotate-left"></i>
+          </button>
+          <button id="btn-redo" class="icon-btn" title="重做（下一步）" aria-label="重做" disabled>
+            <i class="fa-solid fa-rotate-right"></i>
+          </button>
+          <button id="btn-close-tools" class="icon-btn mobile-only" aria-label="關閉工具箱">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
       </div>
 
       <div class="sidebar-scroll">
@@ -98,11 +110,11 @@
         <section class="tool-section">
           <div class="section-title"><i class="fa-solid fa-hand-pointer"></i> 操作模式</div>
           <div class="mode-switcher">
-            <button class="mode-btn" data-mode="pan" title="移動與縮放地圖">
+            <button class="mode-btn active" data-mode="pan" title="移動與縮放地圖">
               <i class="fa-solid fa-up-down-left-right"></i>
               <span>移動地圖</span>
             </button>
-            <button class="mode-btn active" data-mode="draw" title="在地圖上自由繪圖">
+            <button class="mode-btn" data-mode="draw" title="在地圖上自由繪圖">
               <i class="fa-solid fa-pen-nib"></i>
               <span>畫家鄉</span>
             </button>
@@ -117,6 +129,10 @@
         <section class="tool-section" id="drawing-tools-section">
           <div class="section-title"><i class="fa-solid fa-toolbox"></i> 繪圖工具</div>
           <div class="tool-grid">
+            <button class="tool-btn" data-tool="select" title="選取、框選群組、移動與調整大小">
+              <i class="fa-solid fa-arrow-pointer"></i>
+              <span>選取</span>
+            </button>
             <button class="tool-btn active" data-tool="pen" title="畫筆">
               <i class="fa-solid fa-pen"></i>
               <span>畫筆</span>
@@ -183,19 +199,6 @@
             <input type="range" id="input-map-opacity" min="10" max="100" value="100" />
           </div>
         </section>
-
-        <!-- 復原與畫布控制 -->
-        <section class="tool-section">
-          <div class="section-title"><i class="fa-solid fa-clock-rotate-left"></i> 編輯紀錄</div>
-          <div class="history-actions">
-            <button id="btn-undo" class="btn btn-outline btn-block" disabled>
-              <i class="fa-solid fa-rotate-left"></i> 上一步
-            </button>
-            <button id="btn-redo" class="btn btn-outline btn-block" disabled>
-              <i class="fa-solid fa-rotate-right"></i> 重做
-            </button>
-          </div>
-        </section>
       </div>
     </aside>
 
@@ -208,7 +211,7 @@
           <input type="text" id="input-project-title" value="我的家鄉故事地圖" placeholder="輸入作品名稱..." aria-label="作品名稱" />
           <span class="divider">|</span>
           <i class="fa-solid fa-user-graduate"></i>
-          <input type="text" id="input-author-name" value="" placeholder="學生姓名 / 班級" aria-label="作者姓名" />
+          <input type="text" id="input-author-name" value="" placeholder="姓名" aria-label="姓名" />
         </div>
         <div class="stage-indicators">
           <span id="autosave-status" class="status-pill" title="系統會自動暫儲您的進度">
@@ -228,6 +231,41 @@
 
       <!-- 透明繪圖畫布（覆蓋於地圖上方） -->
       <canvas id="draw-canvas" class="draw-canvas"></canvas>
+
+      <!-- 選取物件時的浮動操作列（群組、解散群組、刪除） -->
+      <div id="selection-toolbar" class="selection-toolbar hidden" role="toolbar" aria-label="選取物件操作">
+        <span id="selection-count-label" class="selection-count-label">已選 1 個物件</span>
+        <button type="button" id="btn-group-selected" class="btn btn-sm btn-outline" title="將框選的物件設為群組">
+          <i class="fa-solid fa-object-group"></i> 群組
+        </button>
+        <button type="button" id="btn-ungroup-selected" class="btn btn-sm btn-outline" title="解散群組">
+          <i class="fa-solid fa-object-ungroup"></i> 解散
+        </button>
+        <button type="button" id="btn-delete-selected" class="btn btn-sm btn-danger" title="刪除選取的物件 (Delete)">
+          <i class="fa-solid fa-trash-can"></i> 刪除
+        </button>
+      </div>
+
+      <!-- 搜尋／GPS 定位結果浮動列（可直接標註成景點） -->
+      <div id="search-location-banner" class="search-location-banner hidden" role="status">
+        <i class="fa-solid fa-location-crosshairs"></i>
+        <span id="search-location-name" class="search-location-name">已定位地點</span>
+        <button type="button" id="btn-pin-searched-place" class="btn btn-sm btn-primary">
+          <i class="fa-solid fa-map-pin"></i> 標註成景點
+        </button>
+        <button type="button" id="btn-clear-search-pin" class="icon-btn" title="清除定位符號" aria-label="清除定位符號">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- 標註模式跟隨游標的預覽圖示 -->
+      <div id="pin-cursor-preview" class="pin-cursor-preview hidden" aria-hidden="true">
+        <div class="pin-preview-crosshair"></div>
+        <div class="pin-preview-badge">
+          <i class="fa-solid fa-location-dot"></i>
+        </div>
+        <span class="pin-preview-label">點擊放置標註</span>
+      </div>
 
       <!-- 地圖縮放與圖層快捷鍵 -->
       <div class="map-quick-controls">
@@ -262,6 +300,10 @@
         <button id="btn-add-story-mode" class="btn btn-primary btn-block">
           <i class="fa-solid fa-location-dot"></i> 點擊地圖標註新景點
         </button>
+        <label class="toggle-label-row" for="toggle-show-pin-labels">
+          <input type="checkbox" id="toggle-show-pin-labels" checked />
+          <span><i class="fa-solid fa-tag"></i> 圖釘上顯示景點名稱</span>
+        </label>
       </div>
 
       <div id="story-list" class="sidebar-scroll story-list">
@@ -332,8 +374,8 @@
         </div>
 
         <div class="form-group">
-          <label for="story-content"><i class="fa-solid fa-feather-pointed"></i> 家鄉故事 *</label>
-          <textarea id="story-content" rows="4" required placeholder="寫下這個地方發生過什麼有趣的事、為什麼喜歡這裡，或想介紹給大家的原因..."></textarea>
+          <label for="story-content"><i class="fa-solid fa-feather-pointed"></i> 家鄉故事（選填）</label>
+          <textarea id="story-content" rows="4" placeholder="寫下這個地方發生過什麼有趣的事、為什麼喜歡這裡，或想介紹給大家的原因..."></textarea>
         </div>
 
         <div class="coord-display">
@@ -476,6 +518,58 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 彈窗：分享自己畫好的家鄉作品 -->
+  <div id="modal-share-site" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-share-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-share-title"><i class="fa-solid fa-share-nodes"></i> 分享我的家鄉作品</h3>
+        <button class="icon-btn modal-close" data-close="modal-share-site" aria-label="關閉視窗">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body share-modal-body">
+        <div class="share-poster-preview-wrap">
+          <img id="share-poster-preview" src="" alt="我的家鄉作品預覽" />
+          <div id="share-preview-loading" class="share-preview-loading">
+            <i class="fa-solid fa-spinner fa-spin"></i> 正在產生作品預覽...
+          </div>
+        </div>
+
+        <div class="share-social-actions">
+          <button type="button" id="btn-copy-share-image" class="btn btn-primary btn-sm">
+            <i class="fa-regular fa-copy"></i> 複製作品圖片
+          </button>
+          <button type="button" id="btn-native-share" class="btn btn-success btn-sm hidden">
+            <i class="fa-solid fa-arrow-up-from-bracket"></i> 分享作品圖檔
+          </button>
+          <button type="button" id="btn-share-download-png" class="btn btn-outline btn-sm">
+            <i class="fa-solid fa-download"></i> 下載海報
+          </button>
+        </div>
+
+        <div class="share-divider">
+          <span>或分享互動作品連結（對方點開即可看到你畫的地圖與故事）</span>
+        </div>
+
+        <div class="form-group">
+          <label for="input-share-url"><i class="fa-solid fa-link"></i> 作品專屬連結</label>
+          <div class="share-url-row">
+            <input type="text" id="input-share-url" readonly />
+            <button type="button" id="btn-copy-share-url" class="btn btn-primary btn-sm">
+              <i class="fa-solid fa-copy"></i> 複製連結
+            </button>
+          </div>
+          <small id="share-url-hint" class="form-hint"></small>
+        </div>
+
+        <div id="share-qr-wrap" class="share-qr-wrap">
+          <img id="share-qr-img" src="" alt="作品 QR Code" />
+          <small>掃描 QR Code 立即觀看我的家鄉作品</small>
+        </div>
+      </div>
     </div>
   </div>
 

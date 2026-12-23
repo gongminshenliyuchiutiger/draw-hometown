@@ -13,25 +13,29 @@
       id: "esri_street",
       name: "標準街道",
       url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-      attribution: "&copy; Esri"
+      attribution: "&copy; Esri",
+      maxNativeZoom: 17
     },
     {
       id: "nlsc_tw",
       name: "台灣中文街道",
       url: "https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}",
-      attribution: "&copy; 內政部國土測繪中心"
+      attribution: "&copy; 內政部國土測繪中心",
+      maxNativeZoom: 19
     },
     {
       id: "satellite",
       name: "衛星影像",
       url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      attribution: "&copy; Esri"
+      attribution: "&copy; Esri",
+      maxNativeZoom: 17
     },
     {
       id: "topo",
       name: "地形淡雅",
       url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-      attribution: "&copy; Esri"
+      attribution: "&copy; Esri",
+      maxNativeZoom: 17
     }
   ];
 
@@ -51,9 +55,14 @@
       this.googleStyleIndex = 0;
       this.googleLoaded = false;
 
+      this.searchMarkerLeaflet = null;
+      this.searchMarkerGoogle = null;
+      this.lastSearchLocation = null;
+
       this.center = { ...Config.DEFAULT_CENTER };
       this.zoom = Config.DEFAULT_ZOOM;
       this.onViewChangeCallback = null;
+      this.onRenderSyncCallback = null;
       this.onMarkerClickCallback = null;
     }
 
@@ -64,6 +73,7 @@
       if (options.center) this.center = options.center;
       if (options.zoom) this.zoom = options.zoom;
       this.onViewChangeCallback = options.onViewChange || null;
+      this.onRenderSyncCallback = options.onRenderSync || null;
       this.onMarkerClickCallback = options.onMarkerClick || null;
 
       this._initLeaflet();
@@ -97,11 +107,22 @@
       this._applyLeafletStyle();
       this.leafletMarkersLayer = L.layerGroup().addTo(this.leafletMap);
 
+      // 移動或縮放過程中即時同步繪圖畫布，確保筆跡與地圖完全貼合不分離
+      this.leafletMap.on("move zoom viewreset", () => {
+        if (this.engine !== "leaflet") return;
+        if (this.onRenderSyncCallback) {
+          this.onRenderSyncCallback();
+        }
+      });
+
       this.leafletMap.on("moveend zoomend", () => {
         if (this.engine !== "leaflet") return;
         const c = this.leafletMap.getCenter();
         this.center = { lat: c.lat, lng: c.lng };
         this.zoom = this.leafletMap.getZoom();
+        if (this.onRenderSyncCallback) {
+          this.onRenderSyncCallback();
+        }
         if (this.onViewChangeCallback) {
           this.onViewChangeCallback(this.center, this.zoom);
         }
@@ -116,7 +137,8 @@
       this.leafletTileLayer = L.tileLayer(style.url, {
         attribution: style.attribution,
         crossOrigin: "anonymous",
-        maxZoom: 19
+        maxNativeZoom: style.maxNativeZoom || 17,
+        maxZoom: 20
       }).addTo(this.leafletMap);
     }
 
@@ -141,11 +163,21 @@
               gestureHandling: "greedy"
             });
 
+            this.googleMap.addListener("bounds_changed", () => {
+              if (this.engine !== "google") return;
+              if (this.onRenderSyncCallback) {
+                this.onRenderSyncCallback();
+              }
+            });
+
             this.googleMap.addListener("idle", () => {
               if (this.engine !== "google") return;
               const c = this.googleMap.getCenter();
               this.center = { lat: c.lat(), lng: c.lng() };
               this.zoom = this.googleMap.getZoom();
+              if (this.onRenderSyncCallback) {
+                this.onRenderSyncCallback();
+              }
               if (this.onViewChangeCallback) {
                 this.onViewChangeCallback(this.center, this.zoom);
               }
@@ -255,6 +287,31 @@
         this.googleMap.setZoom(this.googleMap.getZoom() - 1);
       } else if (this.leafletMap) {
         this.leafletMap.zoomOut();
+      }
+    }
+
+    /**
+     * 以像素偏移量平滑平移地圖（供右鍵拖曳使用）
+     */
+    panBy(dx, dy) {
+      if (this.engine === "google" && this.googleMap) {
+        this.googleMap.panBy(dx, dy);
+      } else if (this.leafletMap) {
+        this.leafletMap.panBy([dx, dy], { animate: false });
+      }
+    }
+
+    /**
+     * 依滑鼠滾輪方向與游標位置縮放地圖
+     */
+    zoomAtPoint(deltaY, x, y) {
+      const step = deltaY < 0 ? 1 : -1;
+      if (this.engine === "google" && this.googleMap) {
+        this.googleMap.setZoom(this.googleMap.getZoom() + step);
+      } else if (this.leafletMap) {
+        const targetZoom = Math.max(3, Math.min(20, this.leafletMap.getZoom() + step));
+        const latLng = this.leafletMap.containerPointToLatLng(L.point(x, y));
+        this.leafletMap.setZoomAround(latLng, targetZoom);
       }
     }
 
@@ -378,9 +435,9 @@
     }
 
     /**
-     * 渲染故事標註圖釘到目前地圖引擎
+     * 渲染故事標註圖釘到目前地圖引擎（支援拖曳移動位置與選擇是否顯示名稱）
      */
-    renderStoryMarkers(stories, onMarkerClick) {
+    renderStoryMarkers(stories, onMarkerClick, onMarkerDragEnd, showLabels = true) {
       // 清除 Leaflet 圖釘
       if (this.leafletMarkersLayer) {
         this.leafletMarkersLayer.clearLayers();
@@ -395,19 +452,28 @@
         const cat = categories.find((c) => c.id === story.category) || categories[0];
 
         if (this.engine === "google" && this.googleMap && global.google) {
-          const marker = new global.google.maps.Marker({
+          const markerOpts = {
             position: { lat: story.lat, lng: story.lng },
             map: this.googleMap,
-            title: story.name,
-            label: {
-              text: story.name.slice(0, 6),
+            draggable: true,
+            title: `${story.name}（可拖曳移動位置）`
+          };
+          if (showLabels) {
+            markerOpts.label = {
+              text: story.name.slice(0, 8),
               color: "#1e293b",
               fontWeight: "bold",
               fontSize: "12px"
-            }
-          });
+            };
+          }
+          const marker = new global.google.maps.Marker(markerOpts);
           marker.addListener("click", () => {
             if (onMarkerClick) onMarkerClick(story);
+          });
+          marker.addListener("dragend", (ev) => {
+            if (onMarkerDragEnd && ev.latLng) {
+              onMarkerDragEnd(story.id, ev.latLng.lat(), ev.latLng.lng());
+            }
           });
           this.googleMarkers.push(marker);
         } else if (this.leafletMap && this.leafletMarkersLayer) {
@@ -417,13 +483,84 @@
             iconSize: [34, 34],
             iconAnchor: [17, 34]
           });
-          const marker = L.marker([story.lat, story.lng], { icon }).addTo(this.leafletMarkersLayer);
-          marker.bindTooltip(story.name, { direction: "top", offset: [0, -28] });
+          const marker = L.marker([story.lat, story.lng], {
+            icon,
+            draggable: true,
+            autoPan: true
+          }).addTo(this.leafletMarkersLayer);
+
+          if (showLabels) {
+            marker.bindTooltip(story.name, {
+              permanent: true,
+              direction: "bottom",
+              offset: [0, 4],
+              className: "story-permanent-label"
+            });
+          } else {
+            marker.bindTooltip(`${story.name}（可拖曳移動）`, {
+              permanent: false,
+              direction: "top",
+              offset: [0, -28]
+            });
+          }
+
           marker.on("click", () => {
             if (onMarkerClick) onMarkerClick(story);
           });
+          marker.on("dragend", () => {
+            const pos = marker.getLatLng();
+            if (onMarkerDragEnd) {
+              onMarkerDragEnd(story.id, pos.lat, pos.lng);
+            }
+          });
         }
       });
+    }
+
+    /**
+     * 在地圖上顯示搜尋／GPS 定位符號
+     */
+    showSearchMarker(lat, lng, label = "搜尋位置") {
+      this.clearSearchMarker();
+      this.lastSearchLocation = { lat, lng, name: label };
+
+      if (this.engine === "google" && this.googleMap && global.google) {
+        this.searchMarkerGoogle = new global.google.maps.Marker({
+          position: { lat, lng },
+          map: this.googleMap,
+          title: label,
+          animation: global.google.maps.Animation.BOUNCE
+        });
+      } else if (this.leafletMap) {
+        const icon = L.divIcon({
+          className: "search-div-icon",
+          html: `
+            <div class="search-pin-marker">
+              <div class="search-pin-pulse"></div>
+              <div class="search-pin-dot"><i class="fa-solid fa-location-crosshairs"></i></div>
+            </div>
+          `,
+          iconSize: [36, 36],
+          iconAnchor: [18, 18]
+        });
+        this.searchMarkerLeaflet = L.marker([lat, lng], { icon, zIndexOffset: 1000 }).addTo(this.leafletMap);
+        this.searchMarkerLeaflet.bindTooltip(label, { permanent: true, direction: "top", offset: [0, -18] });
+      }
+    }
+
+    /**
+     * 清除搜尋／GPS 定位符號
+     */
+    clearSearchMarker() {
+      if (this.searchMarkerLeaflet && this.leafletMap) {
+        this.leafletMap.removeLayer(this.searchMarkerLeaflet);
+        this.searchMarkerLeaflet = null;
+      }
+      if (this.searchMarkerGoogle) {
+        this.searchMarkerGoogle.setMap(null);
+        this.searchMarkerGoogle = null;
+      }
+      this.lastSearchLocation = null;
     }
 
     /**

@@ -300,6 +300,23 @@ body {
   gap: 8px;
 }
 
+.header-history-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-history-actions .icon-btn {
+  width: 32px;
+  height: 32px;
+  font-size: 0.85rem;
+}
+
+.header-history-actions .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .sidebar-scroll {
   flex: 1;
   overflow-y: auto;
@@ -558,7 +575,7 @@ body {
 }
 
 .project-meta input#input-author-name {
-  width: 110px;
+  width: 84px;
   font-weight: 400;
 }
 
@@ -624,8 +641,238 @@ body {
 }
 
 .draw-canvas.mode-pin {
-  cursor: cell;
+  cursor: none;
   pointer-events: auto;
+}
+
+.draw-canvas.right-panning {
+  cursor: grabbing !important;
+}
+
+.draw-canvas.tool-select {
+  cursor: default;
+}
+
+/* 選取物件浮動工具列 */
+.selection-toolbar {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+}
+
+.selection-count-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--primary);
+  padding-right: 4px;
+}
+
+/* 搜尋定位結果浮動操作列 */
+.search-location-banner {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 315;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 14px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  max-width: 90%;
+}
+
+.search-location-banner > i {
+  color: var(--primary);
+}
+
+.search-location-name {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-location-banner .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
+/* 標註模式跟隨游標的預覽圖示 */
+.pin-cursor-preview {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 250;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pin-preview-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  background: rgba(220, 38, 38, 0.92);
+  border: 2px solid #ffffff;
+  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.45);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  animation: pin-bob 0.9s infinite ease-in-out;
+}
+
+.pin-preview-badge i {
+  transform: rotate(45deg);
+}
+
+.pin-preview-crosshair {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: rgba(220, 38, 38, 0.35);
+  border: 2px solid #dc2626;
+}
+
+.pin-preview-label {
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #ffffff;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+@keyframes pin-bob {
+  0%, 100% { transform: rotate(-45deg) translate(0, 0); }
+  50% { transform: rotate(-45deg) translate(3px, -3px); }
+}
+
+/* 分享作品彈窗樣式 */
+.share-poster-preview-wrap {
+  position: relative;
+  width: 100%;
+  min-height: 140px;
+  max-height: 240px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-alt);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.share-poster-preview-wrap img {
+  max-width: 100%;
+  max-height: 238px;
+  object-fit: contain;
+  display: block;
+}
+
+.share-preview-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(248, 250, 252, 0.9);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.share-divider {
+  display: flex;
+  align-items: center;
+  text-align: center;
+  margin: 14px 0 10px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.share-divider::before,
+.share-divider::after {
+  content: "";
+  flex: 1;
+  border-bottom: 1px dashed var(--border-color);
+}
+
+.share-divider span {
+  padding: 0 8px;
+}
+
+.share-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.share-qr-wrap img {
+  width: 160px;
+  height: 160px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+}
+
+.share-qr-wrap small {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.share-url-row {
+  display: flex;
+  gap: 8px;
+}
+
+.share-url-row input {
+  flex: 1;
+}
+
+.share-social-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  padding-top: 4px;
 }
 
 /* 右側地圖快捷控制鈕 */
@@ -689,6 +936,43 @@ body {
 .story-toolbar {
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-label-row input[type="checkbox"] {
+  accent-color: var(--primary);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.leaflet-tooltip.story-permanent-label {
+  background: rgba(15, 23, 42, 0.86);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-family: "Noto Sans TC", sans-serif;
+  font-size: 0.75rem;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.leaflet-tooltip.story-permanent-label::before {
+  display: none;
 }
 
 .story-list {
@@ -798,6 +1082,62 @@ body {
 
 .custom-story-marker i {
   transform: rotate(45deg);
+}
+
+/* 搜尋／GPS 定位符號（脈衝效果） */
+.search-pin-marker {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-pin-pulse {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.35);
+  animation: search-pulse 1.5s infinite ease-out;
+}
+
+.search-pin-dot {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2.5px solid #ffffff;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.5);
+}
+
+@keyframes search-pulse {
+  0% { transform: scale(0.7); opacity: 0.9; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+.search-popup-card {
+  font-family: "Noto Sans TC", sans-serif;
+  min-width: 170px;
+}
+
+.search-popup-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #1e293b;
+  margin-bottom: 8px;
+}
+
+.search-popup-actions {
+  display: flex;
+  gap: 6px;
 }
 
 /* ==========================================================================
